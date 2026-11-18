@@ -41,7 +41,9 @@ function readTWStrategy() {
         useStagedProtection: document.getElementById('p-tw-staged').checked,
         stagedLevels: [1,2,3].map(k => ({ on: document.getElementById(`p-tw-staged-${k}-on`).checked,
             trig: number(`p-tw-staged-${k}-trig`, k === 1 ? 1 : k === 2 ? 1.5 : 2),
-            stop: number(`p-tw-staged-${k}-stop`, k === 1 ? .5 : k === 2 ? 1 : 1.5) })) };
+            stop: number(`p-tw-staged-${k}-stop`, k === 1 ? .5 : k === 2 ? 1 : 1.5) })),
+        useLossSizing: document.getElementById('p-tw-loss-sizing').checked,
+        lossSizingN: number('p-tw-loss-n', 2), lossSizingFactor: number('p-tw-loss-factor', .5) };
 }
 function restoreTWStrategy(p) {
     document.getElementById('p-strategy-type').value = p.strategyType === 'tw_mtf' ? 'tw_mtf' : 'classic';
@@ -63,7 +65,10 @@ function restoreTWStrategy(p) {
         document.getElementById(`p-tw-staged-${k}-trig`).value = lv.trig ?? defs[0];
         document.getElementById(`p-tw-staged-${k}-stop`).value = lv.stop ?? defs[1];
     });
-    updateTWRiskMode(); toggleTWStaged();
+    document.getElementById('p-tw-loss-sizing').checked = p.useLossSizing === true;
+    document.getElementById('p-tw-loss-n').value = p.lossSizingN ?? 2;
+    document.getElementById('p-tw-loss-factor').value = p.lossSizingFactor ?? .5;
+    updateTWRiskMode(); toggleTWStaged(); toggleTWLossSizing();
     updateTWStrategyMode();
 }
 function renderTWSummary(tw) {

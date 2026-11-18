@@ -296,6 +296,12 @@
                 <div class="form-row"><label><input type="checkbox" id="p-tw-staged-3-on" class="form-check" checked style="margin-right:5px;">Nivel 3 · disparo %</label><input type="number" id="p-tw-staged-3-trig" class="form-input" value="2.00" step="0.05" min="0.05" style="width:70px;"></div>
                 <div class="form-row"><label>Nivel 3 · mover SL a %</label><input type="number" id="p-tw-staged-3-stop" class="form-input" value="1.50" step="0.05" style="width:70px;"></div>
             </div>
+            <div class="form-row"><label for="p-tw-loss-sizing">Reducir tamaño tras pérdidas</label><input id="p-tw-loss-sizing" type="checkbox" class="form-check" onchange="toggleTWLossSizing()"></div>
+            <div id="tw-loss-sizing-config" style="display:none">
+                <div style="font-size:9px;color:#64748b;line-height:1.3;margin:2px 0 6px;">Tras N pérdidas seguidas, la próxima entrada usa el margen × factor, hasta que haya una ganadora. En vivo, si el tamaño reducido queda debajo del mínimo del exchange (Binance: $100), se usa el mínimo permitido.</div>
+                <div class="form-row"><label for="p-tw-loss-n">Pérdidas seguidas (N)</label><input id="p-tw-loss-n" class="form-input" type="number" min="1" max="20" step="1" value="2" style="width:70px;"></div>
+                <div class="form-row"><label for="p-tw-loss-factor">Factor de tamaño</label><input id="p-tw-loss-factor" class="form-input" type="number" min="0.05" max="1" step="0.05" value="0.5" style="width:70px;"></div>
+            </div>
             <div class="form-row"><label for="p-tw-max-hold">Máximo minutos (0 = sin límite)</label><input id="p-tw-max-hold" class="form-input" type="number" min="0" max="525600" value="0"></div>
             <div class="form-row"><label for="p-tw-validation">Tramo final de validación %</label><input id="p-tw-validation" class="form-input" type="number" min="0" max="80" value="30"></div>
             <p style="font-size:11px;color:#64748b;line-height:1.5">Disponible en backtest y AutoBot (Binance/BingX). Una posición por vez, todos los días y horarios. En backtest entra en la apertura siguiente; AutoBot entra a mercado al detectar la señal cerrada. TP/SL pueden ser estructurales por R o porcentajes manuales. Los candidatos anticipados nunca abren operaciones.</p>
@@ -1151,6 +1157,11 @@
             document.getElementById('p-tw-staged').checked ? 'block' : 'none';
     }
 
+    function toggleTWLossSizing() {
+        document.getElementById('tw-loss-sizing-config').style.display =
+            document.getElementById('p-tw-loss-sizing').checked ? 'block' : 'none';
+    }
+
     function toggleDayFilter() {
         document.getElementById('day-filter-config').style.display =
             document.getElementById('p-day-filter').checked ? 'block' : 'none';
@@ -1394,6 +1405,9 @@
             for (const key of Object.keys(p)) if (key.startsWith('use')) p[key] = false;
             p.useStagedProtection = twParams.useStagedProtection;
             p.stagedLevels = twParams.stagedLevels;
+            p.useLossSizing = twParams.useLossSizing;
+            p.lossSizingN = twParams.lossSizingN;
+            p.lossSizingFactor = twParams.lossSizingFactor;
             p.allowMultipleEntries = false;
         }
         return p;
@@ -1617,6 +1631,8 @@
               ].filter(Boolean).join(' · ') },
             { label: 'Prot. escalonada', activo: params.useStagedProtection === true,
               desc: (params.stagedLevels||[]).filter(l=>l.on).map(l=>`${l.trig}→${l.stop}`).join(' / ') },
+            { label: 'Tamaño tras pérdidas', activo: params.useLossSizing === true,
+              desc: `${params.lossSizingN ?? 2} pérd. → ×${params.lossSizingFactor ?? 0.5}` },
             { label: 'Filtro días', activo: params.useDayFilter === true,
               desc: ['Dom','Lun','Mar','Mié','Jue','Vie','Sáb'].filter((_,d)=>(params.tradeDays||[])[d]).join(' ') },
             { label: `VWAP ${params.vwapTf||'5m'}`, activo: params.useVwapFilter,

@@ -2025,6 +2025,26 @@ async function calcularNocionalEntrada(ctx, p, row) {
     return { ok: true, nocional: margin * palanca };
 }
 
+// Pérdidas consecutivas más recientes de la cuenta (para el tamaño adaptativo TW). Igual que
+// el backtest: PnL neto de comisión < 0 suma, cualquier otra cosa corta la racha. Se ignoran
+// los cierres sin precio registrado y los cierres inmediatos de seguridad (TW Riesgo/Protec),
+// que no son resultado de la estrategia.
+async function rachaPerdidasCuenta(uid, commissionPerc) {
+    const r = await pool.query(
+        `SELECT lado, precio_entrada, precio_cierre, razon_cierre FROM auto_trading_entradas
+         WHERE (account_id = $1 OR (account_id IS NULL AND usuario_id = $1)) AND estado = 'cerrada'
+         ORDER BY COALESCE(ts_cierre, ts) DESC LIMIT 50`, [uid]);
+    const fee = (Number.isFinite(commissionPerc) ? commissionPerc : 0.04) / 100;
+    let n = 0;
+    for (const t of r.rows) {
+        const e = parseFloat(t.precio_entrada), c = parseFloat(t.precio_cierre);
+        if (!(e > 0) || !(c > 0) || t.razon_cierre === 'TW Riesgo' || t.razon_cierre === 'TW Protec') continue;
+        const neto = (t.lado === 'long' ? c - e : e - c) - fee * (e + c);
+        if (neto < 0) n++; else break;
+    }
+    return n;
+}
+
 // WebSocket de precio futuros para monitoreo TP/SL en tiempo real. Un monitor por entorno
 // (testnet y real), porque cada mercado tiene su propio precio y sus propias cuentas.
 const monitorConectando = new Set(); // entornos con una conexión en curso (evita doble-connect)
@@ -2431,7 +2451,20 @@ async function procesarCuenta(row, velas, soloSalidas = false, ex = exch) {
     const qtyDecimales = (String(trade.qtyStep).split('.')[1] || '').length;
     const sizingPrice = isTW && esEjecucionCruzada(ctx) ? await precioEjecucionDeCtx(ctx) : resultado.entry;
     if (!(sizingPrice > 0) || !Number.isFinite(sizingPrice)) return;
-    const qty = Number((Math.floor((sizing.nocional / sizingPrice) / trade.qtyStep) * trade.qtyStep).toFixed(qtyDecimales));
+    const aQty = n => Number((Math.floor((n / sizingPrice) / trade.qtyStep) * trade.qtyStep).toFixed(qtyDecimales));
+    let qty = aQty(sizing.nocional);
+    // Tamaño adaptativo (TW): tras N pérdidas seguidas se reduce la entrada por el factor.
+    // Si la reducción cae debajo del mínimo del exchange (Binance: 0.001 BTC y $100), se usa
+    // el menor tamaño válido, nunca más que el tamaño normal — así la entrada no se pierde.
+    if (isTW && p.useLossSizing && qty >= trade.qtyStep) {
+        const racha = await rachaPerdidasCuenta(row.usuario_id, p.commission);
+        if (racha >= p.lossSizingN) {
+            const minQty = Number((Math.ceil(Math.max(trade.qtyStep, trade.minNotionalUsdt / sizingPrice) / trade.qtyStep - 1e-9) * trade.qtyStep).toFixed(qtyDecimales));
+            const reducida = Math.min(qty, Math.max(aQty(sizing.nocional * p.lossSizingFactor), minQty));
+            console.log(`[AutoTrading u${row.usuario_id}] Tamaño adaptativo: ${racha} pérdidas seguidas → qty ${qty} → ${reducida} BTC`);
+            qty = reducida;
+        }
+    }
     if (qty < trade.qtyStep) { console.log(`[AutoTrading u${row.usuario_id}] qty ${qty} < ${trade.qtyStep} BTC — omitida`); return; }
     const notionalUsdt = qty * sizingPrice;
     if (notionalUsdt < trade.minNotionalUsdt) { console.log(`[AutoTrading u${row.usuario_id}] nocional $${notionalUsdt.toFixed(2)} < $${trade.minNotionalUsdt} mínimo ${ctx.exchange} — omitida`); return; }

@@ -121,3 +121,25 @@ test('saved strategy scripts parse and integration dispatches live execution', (
     assert.match(html,/\.\.\.readTWStrategy\(\)/);
     assert.match(fs.readFileSync(require.resolve('../server.js'),'utf8'),/return evaluateTW\(velas, p\)/);
 });
+
+test('loss sizing shrinks margin after N consecutive losses and restores it after a win', () => {
+    const real = TW.calculate;
+    const sig = (i, side = 'bull') => ({ time: i*M, side, category: 'rejection', text: 'test', stopReference: 99, early: false });
+    TW.calculate = () => ({ signals: [sig(2), sig(4), sig(6), sig(8), sig(10)] });
+    try {
+        const flat = i => b(i,100,100.2,99.8,100);
+        const rows = Array.from({ length: 13 }, (_, i) => flat(i));
+        rows[2] = b(2,100,100.2,98.5,99); rows[4] = b(4,100,100.2,98.5,99);   // 2 SL
+        rows[6] = b(6,100,103,99.5,102);                                     // TP reducido
+        rows[8] = b(8,100,100.2,98.5,99);                                    // SL, racha = 1
+        rows[10] = b(10,100,103,99.5,102);                                   // TP tamaño normal
+        const sized = extra => run(rows, { posicionTipo:'monto_fijo', posicionValor:100, initialCapital:1000, twRewardRisk:2, ...extra });
+        const on = sized({ useLossSizing:true, lossSizingN:2, lossSizingFactor:.5 }).trades;
+        assert.deepEqual(on.map(t => t.reason), ['SL','SL','TP','SL','TP']);
+        assert.deepEqual(on.map(t => t.margin), [100,100,50,100,100]);
+        assert.deepEqual(on.map(t => t.reducedSize), [false,false,true,false,false]);
+        assert.deepEqual(sized({}).trades.map(t => t.margin), [100,100,100,100,100]);
+        assert.equal(normalizarParams({ strategyType:'tw_mtf', useLossSizing:true }).useLossSizing, true);
+        assert.equal(normalizarParams({ strategyType:'tw_mtf', lossSizingFactor:7 }).lossSizingFactor, 1);
+    } finally { TW.calculate = real; }
+});

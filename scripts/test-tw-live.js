@@ -225,3 +225,23 @@ test('real sizing function uses saved margin and leverage, with available balanc
     }
     assert.equal((await calculate(ctx,params({posicionTipo:'monto_fijo',posicionValor:600}),row)).ok,false);
 });
+
+test('live loss sizing reduces qty after N losses and never drops below the exchange minimum', async () => {
+    const closed = n => Array.from({ length: n }, () => ({ lado:'long', precio_entrada:'100', precio_cierre:'95', razon_cierre:'SL' }));
+    const go = async (losses, extra, trade = {}) => {
+        const h = harness('binance', { useLossSizing:true, lossSizingN:2, lossSizingFactor:.5, ...extra });
+        vm.runInContext(section('async function rachaPerdidasCuenta(', '// WebSocket de precio futuros'), h.context);
+        const query = h.context.pool.query;
+        h.context.pool.query = async (q, args) => q.includes('FROM auto_trading_entradas') && q.includes("estado = 'cerrada'")
+            ? { rows: [...closed(losses), { lado:'long', precio_entrada:'100', precio_cierre:'110', razon_cierre:'TP' }] } : query(q, args);
+        Object.assign(h.context.getExchange().trade, trade);
+        await h.run();
+        return h.calls.find(c => c.kind === 'entry').qty;
+    };
+    // nocional 1000 a precio de señal 103 → 9.708 BTC con paso .001
+    assert.equal(await go(1, {}), 9.708);
+    assert.equal(await go(2, {}), 4.854);
+    assert.equal(await go(3, { useLossSizing:false }), 9.708);
+    // reducción debajo del mínimo nocional: usa el menor tamaño válido
+    assert.equal(await go(2, { lossSizingFactor:.05 }, { minNotionalUsdt:800 }), 7.767);
+});
