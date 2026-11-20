@@ -1453,6 +1453,8 @@
 
     // ── Estado de filtros de trades ─────────────────────────────────
     let tradesActuales = [];
+    let tradesTodos = [];       // lista completa (para exportar a Excel)
+    let paramsUltimoBacktest = null;
     let totalTradesGlobal = 0;
     let filtroTipo  = 'Todos';
     let filtroRazon = 'Todos';
@@ -1732,8 +1734,11 @@
             return;
         }
 
-        // Guardar trades, resetear filtros y renderizar
-        tradesActuales = trades;
+        // Guardar trades, resetear filtros y renderizar. El servidor devuelve TODOS los trades:
+        // la tabla y el gráfico usan los últimos 300 (como antes); el Excel exporta todos.
+        tradesTodos = trades;
+        paramsUltimoBacktest = params;
+        tradesActuales = trades.slice(-300);
         totalTradesGlobal = s.totalTrades;
         filtroTipo  = 'Todos';
         filtroRazon = 'Todos';
@@ -1741,7 +1746,11 @@
         const stratName = document.getElementById('strat-name').value.trim()
                        || nombreSeleccionado() || '';
         const verEnGraficoHTML = `
-        <div style="display:flex; justify-content:flex-end; margin-bottom:8px;">
+        <div style="display:flex; justify-content:flex-end; gap:8px; margin-bottom:8px;">
+            <button type="button" id="btn-excel" onclick="descargarExcelTrades()" title="Descarga las ${trades.length} operaciones del backtest" style="padding:5px 14px; border:1px solid #16a34a; border-radius:5px; background:rgba(22,163,74,0.07); color:#16a34a; font-size:12px; font-weight:bold; cursor:pointer; display:flex; align-items:center; gap:5px;">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                Descargar Excel (${trades.length})
+            </button>
             <a href="/" target="_blank" rel="noopener" onclick="prepararGrafico(event)" style="padding:5px 14px; border:1px solid #2962FF; border-radius:5px; background:rgba(41,98,255,0.07); color:#2962FF; font-size:12px; font-weight:bold; cursor:pointer; display:flex; align-items:center; gap:5px; text-decoration:none;">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
                 Ver en Gráfico
@@ -1838,6 +1847,122 @@
         document.getElementById('strat-name').value = '';
         document.getElementById('strat-select').value = '__nueva__';
         mostrarMsg('Panel limpio: agregá condicionales desde el buscador', 'ok');
+    }
+
+    // ── Exportar todos los trades del último backtest a Excel (.xlsx) ──
+    function cargarSheetJS() {
+        if (window.XLSX) return Promise.resolve(window.XLSX);
+        return new Promise((resolve, reject) => {
+            const sc = document.createElement('script');
+            sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+            sc.onload = () => window.XLSX ? resolve(window.XLSX) : reject(new Error('XLSX no disponible'));
+            sc.onerror = () => reject(new Error('No se pudo cargar la librería de Excel'));
+            document.head.appendChild(sc);
+        });
+    }
+
+    // Fecha/hora Argentina (UTC-3) como Date local "naive" para que Excel la muestre tal cual.
+    function fechaARG(ts) {
+        if (ts == null || !Number.isFinite(Number(ts))) return null;
+        const d = new Date(Number(ts) - 3 * 3600 * 1000);
+        return new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds());
+    }
+
+    async function descargarExcelTrades() {
+        if (!tradesTodos || tradesTodos.length === 0) return;
+        const btn = document.getElementById('btn-excel');
+        const htmlOrig = btn ? btn.innerHTML : '';
+        if (btn) { btn.disabled = true; btn.textContent = '⏳ Generando...'; }
+        try {
+            const XLSX = await cargarSheetJS();
+            const num = v => (v == null || v === '' || !Number.isFinite(Number(v))) ? null : Number(v);
+            const r = (v, d) => { const n = num(v); return n == null ? null : Math.round(n * 10 ** d) / 10 ** d; };
+            const esTW = tradesTodos.some(t => t.entryReason != null || t.mode != null);
+            const filas = tradesTodos.map((t, i) => {
+                const durMin = (num(t.exitTs) != null && num(t.entryTs) != null) ? Math.round((t.exitTs - t.entryTs) / 60000) : null;
+                const f = {
+                    '#': i + 1,
+                    'Tipo': t.type,
+                    'Entrada (ARG)': fechaARG(t.entryTs),
+                    'Precio entrada': r(t.entryPrice, 2),
+                    'Salida (ARG)': fechaARG(t.exitTs),
+                    'Precio salida': r(t.exitPrice, 2),
+                    'Duración (min)': durMin,
+                    'Razón salida': t.reason,
+                    'PnL %': r(t.pnlPerc, 4),
+                    'PnL $': r(t.pnlAbs, 4),
+                    'Capital tras trade': r(t.capital, 2),
+                    'TP': r(t.tp, 2),
+                    'SL': r(t.sl, 2),
+                };
+                if (esTW) Object.assign(f, {
+                    'Modo': t.mode ?? null,
+                    'Señal (ARG)': fechaARG(t.signalTs),
+                    'Motivo entrada': t.entryReason ?? null,
+                    'SL inicial': r(t.initialSl, 2),
+                    'R realizado': r(t.realizedR, 4),
+                    'Margen $': r(t.margin, 2),
+                    'Cantidad BTC': r(t.qty, 6),
+                    'Comisión $': r(t.fees, 4),
+                    'Funding $': r(t.fundingCost, 4),
+                    'Zona inferior': t.zone ? r(t.zone.lower, 2) : null,
+                    'Zona superior': t.zone ? r(t.zone.upper, 2) : null,
+                    'Neckline': r(t.neckline, 2),
+                    'Nivel prot. escalonada': num(t.stagedLevel),
+                    'Tamaño reducido': t.reducedSize == null ? null : (t.reducedSize ? 'Sí' : 'No'),
+                    'Muestra': t.sample ?? null,
+                });
+                else Object.assign(f, {
+                    'OI pendiente %': r(t.oiSlope, 4),
+                    'Top ratio': r(t.topRatio, 4),
+                    'Ratio retail': r(t.globalRatio, 4),
+                });
+                return f;
+            });
+
+            const ws = XLSX.utils.json_to_sheet(filas, { cellDates: true });
+            const headers = Object.keys(filas[0]);
+            const rango = XLSX.utils.decode_range(ws['!ref']);
+            headers.forEach((h, c) => {
+                if (!/\(ARG\)/.test(h)) return;
+                for (let R = 1; R <= rango.e.r; R++) {
+                    const cell = ws[XLSX.utils.encode_cell({ r: R, c })];
+                    if (cell && cell.t === 'd') cell.z = 'yyyy-mm-dd hh:mm';
+                }
+            });
+            ws['!cols'] = headers.map(h => ({ wch: h === 'Motivo entrada' ? 40 : /\(ARG\)/.test(h) ? 17 : Math.max(10, h.length + 2) }));
+            ws['!autofilter'] = { ref: ws['!ref'] };
+
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, 'Trades');
+
+            // Hoja de resumen con los parámetros del backtest
+            const p = paramsUltimoBacktest || {};
+            const stratName = document.getElementById('strat-name').value.trim() || nombreSeleccionado() || 'backtest';
+            const resumen = [
+                ['Estrategia', stratName],
+                ['Generado', new Date().toLocaleString('es-AR')],
+                ['Días', p.lookbackDays ?? ''],
+                ['Capital inicial', p.initialCapital ?? ''],
+                ['Operaciones', tradesTodos.length],
+                ['Ganadoras', tradesTodos.filter(t => t.pnlAbs > 0).length],
+                ['Perdedoras', tradesTodos.filter(t => t.pnlAbs <= 0).length],
+                ['PnL total $', r(tradesTodos.reduce((a, t) => a + (num(t.pnlAbs) || 0), 0), 2)],
+                ['Capital final', r(tradesTodos[tradesTodos.length - 1].capital, 2)],
+                [],
+                ['Parámetros (JSON)', JSON.stringify(p)],
+            ];
+            const wsRes = XLSX.utils.aoa_to_sheet(resumen);
+            wsRes['!cols'] = [{ wch: 20 }, { wch: 60 }];
+            XLSX.utils.book_append_sheet(wb, wsRes, 'Resumen');
+
+            const fecha = new Date().toISOString().slice(0, 10);
+            XLSX.writeFile(wb, `trades_${stratName.replace(/[^\w\-]+/g, '_')}_${fecha}.xlsx`);
+        } catch (err) {
+            alert('Error al generar el Excel: ' + err.message);
+        } finally {
+            if (btn) { btn.disabled = false; btn.innerHTML = htmlOrig; }
+        }
     }
 
     function prepararGrafico(e) {

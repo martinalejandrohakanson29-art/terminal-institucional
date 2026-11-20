@@ -3794,6 +3794,9 @@ app.post('/api/backtest', autenticar, async (req, res) => {
     backtestsActivos++;
     try {
         const p = normalizarParams(req.body);
+        // Devolver TODOS los trades: la UI muestra los últimos 300 en la tabla/gráfico, pero
+        // el botón "Descargar Excel" exporta la lista completa.
+        p.maxTradesDevueltos = 1e9;
         // Un offset >= trigger pondría el stop de breakeven en o por encima del precio de
         // disparo: la posición cerraría casi seguro en la vela siguiente. Configuración inválida.
         if (p.useBreakeven && p.breakevenOffset >= p.breakevenTrigger) {
