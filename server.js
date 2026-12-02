@@ -3920,7 +3920,7 @@ app.get('/api/klines', autenticar, async (req, res) => {
     if (req.query.activo !== undefined) {
         const activo = getActivo(req.query.activo);
         if (!activo) return res.status(400).json({ error: `Activo desconocido: ${req.query.activo}` });
-        try { return res.json(await servicioActivos.klines(activo, interval, limit)); }
+        try { return res.json(await servicioActivos.klines(activo, interval, limit, parseInt(req.query.hasta) || null)); }
         catch (e) { return res.status(500).json({ error: `No se pudieron leer velas de ${activo.id}: ${e.message}` }); }
     }
     const exVista = exchangeConsultado(req);
@@ -3981,6 +3981,57 @@ app.post('/api/acciones/backtest', autenticar, async (req, res) => {
     } finally {
         backtestsActivos--;
     }
+});
+
+// ── Estrategias guardadas de /acciones/backtest ──
+// Tabla aparte de estrategias_guardadas: esas las leen la señal en vivo y el auto-trading
+// de BTC, que no entienden los parámetros de las estrategias NQ. Mismo comportamiento que
+// /api/estrategias?todas=1: propias editables, las de otros usuarios solo lectura.
+let tablaEstrategiasAccionesLista = null;
+function asegurarTablaEstrategiasAcciones() {
+    if (!tablaEstrategiasAccionesLista) {
+        tablaEstrategiasAccionesLista = pool.query(`
+            CREATE TABLE IF NOT EXISTS estrategias_acciones (
+                id SERIAL PRIMARY KEY,
+                usuario_id INTEGER REFERENCES usuarios(id) ON DELETE CASCADE,
+                nombre VARCHAR(100) NOT NULL,
+                params JSONB NOT NULL,
+                actualizado_en TIMESTAMP DEFAULT NOW(),
+                UNIQUE(usuario_id, nombre)
+            )`).catch(e => { tablaEstrategiasAccionesLista = null; throw e; });
+    }
+    return tablaEstrategiasAccionesLista;
+}
+app.get('/api/acciones/estrategias-guardadas', autenticar, async (req, res) => {
+    try {
+        await asegurarTablaEstrategiasAcciones();
+        const r = await pool.query(
+            `SELECT e.nombre, e.params, e.actualizado_en, u.username AS propietario, (e.usuario_id = $1) AS es_propia
+             FROM estrategias_acciones e JOIN usuarios u ON u.id = e.usuario_id
+             ORDER BY es_propia DESC, u.username ASC, e.nombre ASC`, [req.usuario.id]);
+        res.json(r.rows);
+    } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/acciones/estrategias-guardadas', autenticar, async (req, res) => {
+    const { nombre, params } = req.body || {};
+    if (!nombre || !String(nombre).trim()) return res.status(400).json({ error: 'Nombre requerido' });
+    if (!params || typeof params !== 'object' || !ESTRATEGIAS_ACCIONES[params.estrategia]) return res.status(400).json({ error: 'Parámetros inválidos' });
+    try {
+        await asegurarTablaEstrategiasAcciones();
+        await pool.query(
+            `INSERT INTO estrategias_acciones (usuario_id, nombre, params, actualizado_en) VALUES ($1, $2, $3, NOW())
+             ON CONFLICT (usuario_id, nombre) DO UPDATE SET params = EXCLUDED.params, actualizado_en = NOW()`,
+            [req.usuario.id, String(nombre).trim().slice(0, 100), params]);
+        res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.delete('/api/acciones/estrategias-guardadas/:nombre', autenticar, async (req, res) => {
+    try {
+        await asegurarTablaEstrategiasAcciones();
+        const r = await pool.query('DELETE FROM estrategias_acciones WHERE usuario_id = $1 AND nombre = $2', [req.usuario.id, req.params.nombre]);
+        if (r.rowCount === 0) return res.status(404).json({ error: 'No encontrada' });
+        res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 app.get('/api/acciones/activos', autenticar, async (req, res) => {

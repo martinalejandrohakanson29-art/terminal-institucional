@@ -2104,7 +2104,43 @@
         }
 
         // --- CARGA DE VELAS ---
+        // v[9] null = vela sin taker_buy_base (BingX antes de que el collector de delta
+        // arrancara): compras/ventas/delta quedan null ("sin dato") — con 0 el delta se
+        // dibujaría como -volumen, un "todo ventas" ficticio.
+        function velaDesdeArray(v) {
+            const ts = v[0], vol = parseFloat(v[5]);
+            const c  = v[9] == null ? null : parseFloat(v[9]);
+            const vt = c == null ? null : vol - c;
+            return { timestamp: ts, open: parseFloat(v[1]), high: parseFloat(v[2]), low: parseFloat(v[3]), close: parseFloat(v[4]), volume: vol, delta: c == null ? null : c - vt, compras: c, ventas: vt, oi: null, topR: null, globalR: null };
+        }
+
+        // /acciones: al llegar al borde izquierdo del gráfico se piden las velas anteriores a la
+        // primera visible (de a VELAS_POR_PAGINA), hasta el inicio del histórico de la BD. Así
+        // "Ver en gráfico" permite recorrer todos los trades del backtest, no solo la última semana.
+        const VELAS_POR_PAGINA = 10000;
+        let generacionVelas = 0;   // se incrementa en cada cargarDatos: descarta respuestas viejas
+        async function cargarVelasAnteriores(timestamp) {
+            const gen = generacionVelas, tf = temporalidadActual;
+            if (!MODO_ACCIONES || timestamp == null) { chart.applyMoreData([], false); return; }
+            try {
+                const r = await fetch(`${urlVelasHistoricas(tf, VELAS_POR_PAGINA)}&hasta=${timestamp}`, { credentials: 'same-origin' });
+                const raw = r.ok ? await r.json() : null;
+                if (gen !== generacionVelas) return;
+                if (!Array.isArray(raw)) { chart.applyMoreData([], true); return; }
+                const nuevas = raw.filter(v => Array.isArray(v) && v[0] < timestamp).sort((a, b) => a[0] - b[0]).map(velaDesdeArray);
+                velasActuales = nuevas.concat(velasActuales);
+                tiemposVelasActivas = nuevas.map(v => v.timestamp).concat(tiemposVelasActivas);
+                chart.applyMoreData(nuevas, nuevas.length > 0); // 0 = llegamos al inicio del histórico
+                console.log(`⏪ ${nuevas.length} velas anteriores cargadas (${tf}); total ${velasActuales.length}`);
+                twDraw();
+            } catch (e) {
+                console.error('Error cargando velas anteriores:', e);
+                if (gen === generacionVelas) chart.applyMoreData([], true);
+            }
+        }
+
         async function cargarDatos(temporalidad) {
+            generacionVelas++;
             if (binanceSocket !== null) {
                 binanceSocketIntencional = true;
                 if (binanceSocket.readyState === 0) binanceSocket.onopen = () => binanceSocket.close();
@@ -2127,14 +2163,8 @@
                 tiemposVelasActivas = [];
 
                 allVelas.forEach(v => {
-                    // v[9] null = vela sin taker_buy_base (BingX antes de que el collector de
-                    // delta arrancara): compras/ventas/delta quedan null ("sin dato") — con 0
-                    // el delta se dibujaría como -volumen, un "todo ventas" ficticio.
-                    const ts = v[0], vol = parseFloat(v[5]);
-                    const c  = v[9] == null ? null : parseFloat(v[9]);
-                    const vt = c == null ? null : vol - c;
-                    velasActuales.push({ timestamp: ts, open: parseFloat(v[1]), high: parseFloat(v[2]), low: parseFloat(v[3]), close: parseFloat(v[4]), volume: vol, delta: c == null ? null : c - vt, compras: c, ventas: vt, oi: null, topR: null, globalR: null });
-                    tiemposVelasActivas.push(ts);
+                    velasActuales.push(velaDesdeArray(v));
+                    tiemposVelasActivas.push(v[0]);
                 });
 
                 // Cargar OI + ratios y mergearlos ANTES del primer applyNewData (sin flash).
@@ -2151,7 +2181,10 @@
                     aplicarLSRAVelas(velasActuales);
                 } catch (e) { console.error('Error cargando OI/ratios inicial:', e); }
 
-                chart.applyNewData(velasActuales);
+                if (MODO_ACCIONES) {
+                    chart.loadMore(cargarVelasAnteriores);
+                    chart.applyNewData(velasActuales, allVelas.length > 0);
+                } else chart.applyNewData(velasActuales);
                 twDraw();
                 restaurarDibujos(temporalidad);
                 dibujarMarcadores();

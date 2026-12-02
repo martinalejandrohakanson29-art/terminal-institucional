@@ -28,6 +28,13 @@
         .form-select { width: 140px; padding: 3px 6px; border: 1px solid #d1d4dc; border-radius: 4px; font-size: 12px; background: #f8fafc; }
         .form-check { cursor: pointer; accent-color: #2962FF; }
         .nota { font-size: 10px; color: #94a3b8; line-height: 1.4; margin-top: 4px; }
+        .strat-select { flex: 1; padding: 4px 6px; border: 1px solid #d1d4dc; border-radius: 4px; font-size: 12px; background: #f8fafc; color: #1e1e1e; min-width: 0; }
+        .btn-sm { padding: 4px 9px; border: 1px solid #d1d4dc; border-radius: 4px; font-size: 11px; background: #f8fafc; color: #374151; cursor: pointer; white-space: nowrap; flex-shrink: 0; }
+        .btn-sm:hover { background: #e2e8f0; }
+        .btn-sm-primary { background: #2962FF; color: #fff; border-color: #2962FF; } .btn-sm-primary:hover { background: #1a4fd6; }
+        .btn-sm-danger { color: #ef5350; border-color: #ef5350; } .btn-sm-danger:hover { background: rgba(239,83,80,.08); }
+        .strat-name-input { flex: 1; padding: 4px 6px; border: 1px solid #d1d4dc; border-radius: 4px; font-size: 12px; background: #fff; color: #1e1e1e; min-width: 0; }
+        .strat-msg { font-size: 10px; margin-top: 5px; min-height: 14px; } .strat-msg.ok { color: #26a69a; } .strat-msg.err { color: #ef5350; }
         .btn-run { margin: 12px 14px; padding: 10px; background: #2962FF; color: #fff; border: none; border-radius: 6px; font-size: 13px; font-weight: bold; cursor: pointer; width: calc(100% - 28px); }
         .btn-run:hover:not(:disabled) { background: #1a4fd6; }
         .btn-run:disabled { background: #94a3b8; cursor: not-allowed; }
@@ -75,6 +82,22 @@
 
 <div id="main">
     <div id="form-panel">
+        <div class="form-section">
+            <h3>Estrategias guardadas</h3>
+            <div style="display:flex;gap:5px;margin-bottom:6px;">
+                <select id="strat-select" class="strat-select" onchange="onStratSelectChange()">
+                    <option value="__nueva__">➕ Crear nueva estrategia</option>
+                </select>
+                <button class="btn-sm" onclick="cargarGuardada()">Cargar</button>
+            </div>
+            <div style="display:flex;gap:5px;align-items:center;">
+                <input type="text" id="strat-name" class="strat-name-input" placeholder="Nombre de la estrategia" maxlength="100">
+                <button class="btn-sm btn-sm-primary" onclick="guardarGuardada()">Guardar</button>
+                <button class="btn-sm btn-sm-danger" onclick="eliminarGuardada()">✕</button>
+            </div>
+            <div id="strat-msg" class="strat-msg"></div>
+        </div>
+
         <div class="form-section">
             <h3>Estrategia</h3>
             <select id="sel-estrategia" class="form-select" style="width:100%;margin-bottom:8px;" onchange="cambiarEstrategia()"></select>
@@ -218,24 +241,119 @@ function aplicarPreset() {
             : `Deducido de tu export: salida por porcentaje (SL 0,84%, TP ${k === 'tv_b' ? '0,40' : '0,45'}R), franja en hora de Buenos Aires.`;
 }
 
+const CAMPOS_GENERAL = ['g-dias', 'g-capital', 'g-pos-tipo', 'g-pos-valor', 'g-comision', 'g-slippage', 'g-funding'];
+// Estado completo del formulario: lo que se guarda en localStorage y en las estrategias con nombre.
+function estadoFormulario() {
+    return {
+        estrategia: estrategiaActual(), preset: $('sel-preset').value, valores: leerCampos(),
+        general: CAMPOS_GENERAL.reduce((o, id) => (o[id] = $(id).value, o), {}),
+    };
+}
+function aplicarEstadoFormulario(f) {
+    if (!f || !GRUPOS[f.estrategia]) return false;
+    $('sel-estrategia').value = f.estrategia;
+    $('sel-preset').value = f.preset || 'codigo';
+    Object.entries(f.general || {}).forEach(([id, v]) => { if ($(id)) $(id).value = v; });
+    renderCampos({ ...defaultsDe(f.estrategia), ...(f.valores || {}) });
+    return true;
+}
 function guardarFormulario() {
     try {
-        localStorage.setItem('accionesBacktestForm', JSON.stringify({
-            estrategia: estrategiaActual(), preset: $('sel-preset').value, valores: leerCampos(),
-            general: ['g-dias', 'g-capital', 'g-pos-tipo', 'g-pos-valor', 'g-comision', 'g-slippage', 'g-funding'].reduce((o, id) => (o[id] = $(id).value, o), {}),
-        }));
+        const f = estadoFormulario();
+        f.guardada = $('strat-name').value.trim();
+        localStorage.setItem('accionesBacktestForm', JSON.stringify(f));
     } catch (_) {}
 }
 function restaurarFormulario() {
     try {
         const f = JSON.parse(localStorage.getItem('accionesBacktestForm') || 'null');
-        if (!f || !GRUPOS[f.estrategia]) return false;
-        $('sel-estrategia').value = f.estrategia;
-        $('sel-preset').value = f.preset || 'codigo';
-        Object.entries(f.general || {}).forEach(([id, v]) => { if ($(id)) $(id).value = v; });
-        renderCampos({ ...defaultsDe(f.estrategia), ...(f.valores || {}) });
+        if (!aplicarEstadoFormulario(f)) return false;
+        if (f.guardada) $('strat-name').value = f.guardada;
         return true;
     } catch (_) { return false; }
+}
+
+// ── Estrategias guardadas (con nombre, en el servidor) ───────────────
+// Igual que en /estrategias: las propias se editan/borran; las de otros usuarios se pueden
+// cargar (🔒) y "Guardar" crea una copia propia con ese nombre.
+let guardadas = [];
+function mostrarMsg(texto, tipo) { const el = $('strat-msg'); el.textContent = texto; el.className = 'strat-msg ' + tipo; }
+const claveGuardada = e => `${e.es_propia ? 1 : 0}::${e.propietario || ''}::${e.nombre}`;
+function guardadaSeleccionada() {
+    const v = $('strat-select').value;
+    return v === '__nueva__' || v === '' ? null : guardadas[parseInt(v, 10)] || null;
+}
+async function refrescarGuardadas(seleccionarPropia) {
+    try {
+        const r = await fetch('/api/acciones/estrategias-guardadas', { credentials: 'same-origin' });
+        if (!r.ok) return;
+        const prev = guardadaSeleccionada(), prevClave = prev ? claveGuardada(prev) : null;
+        guardadas = await r.json();
+        const propias = [], ajenas = new Map();
+        guardadas.forEach((e, i) => {
+            if (e.es_propia) propias.push(i);
+            else { if (!ajenas.has(e.propietario)) ajenas.set(e.propietario, []); ajenas.get(e.propietario).push(i); }
+        });
+        const nomEst = e => { const c = catalogo && catalogo.estrategias.find(x => x.id === (e.params || {}).estrategia); return c ? ` · ${c.id === 'nq_ema' ? 'EMA' : 'Sweep'}` : ''; };
+        let html = '<option value="__nueva__">➕ Crear nueva estrategia</option>';
+        if (propias.length) html += '<optgroup label="Tuyas">' + propias.map(i => `<option value="${i}">${escHtml(guardadas[i].nombre)}${nomEst(guardadas[i])}</option>`).join('') + '</optgroup>';
+        for (const [user, idxs] of ajenas) html += `<optgroup label="De ${escHtml(user)}">` + idxs.map(i => `<option value="${i}">${escHtml(guardadas[i].nombre)}${nomEst(guardadas[i])} 🔒</option>`).join('') + '</optgroup>';
+        $('strat-select').innerHTML = html;
+        const idx = seleccionarPropia != null
+            ? guardadas.findIndex(e => e.es_propia && e.nombre === seleccionarPropia)
+            : prevClave ? guardadas.findIndex(e => claveGuardada(e) === prevClave) : -1;
+        if (idx >= 0) $('strat-select').value = String(idx);
+    } catch (_) {}
+}
+function onStratSelectChange() {
+    if ($('strat-select').value === '__nueva__') { $('strat-name').value = ''; mostrarMsg('', 'ok'); }
+}
+function cargarGuardada() {
+    if ($('strat-select').value === '__nueva__') {
+        $('strat-name').value = '';
+        cambiarEstrategia();
+        return mostrarMsg('Formulario con los valores del código', 'ok');
+    }
+    const e = guardadaSeleccionada();
+    if (!e) return mostrarMsg('Seleccioná una estrategia primero', 'err');
+    if (!aplicarEstadoFormulario(e.params)) return mostrarMsg('La estrategia guardada no es válida', 'err');
+    $('nota-preset').textContent = `Estrategia guardada "${e.nombre}".`;
+    $('strat-name').value = e.nombre;
+    guardarFormulario();
+    mostrarMsg(e.es_propia ? `"${e.nombre}" cargada` : `"${e.nombre}" de ${e.propietario} cargada (solo lectura — Guardar crea tu propia copia)`, 'ok');
+}
+async function guardarGuardada() {
+    const nombre = $('strat-name').value.trim();
+    if (!nombre) return mostrarMsg('Ingresá un nombre para guardar', 'err');
+    const existe = guardadas.find(e => e.es_propia && e.nombre === nombre);
+    const sel = guardadaSeleccionada();
+    if (existe && !(sel && sel.es_propia && sel.nombre === nombre) && !confirm(`Ya tenés una estrategia "${nombre}". ¿Reemplazarla?`)) return;
+    try {
+        const r = await fetch('/api/acciones/estrategias-guardadas', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+            body: JSON.stringify({ nombre, params: estadoFormulario() }),
+        });
+        if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.error || `HTTP ${r.status}`); }
+        await refrescarGuardadas(nombre);
+        guardarFormulario();
+        mostrarMsg(`"${nombre}" ${existe ? 'actualizada' : 'guardada'}`, 'ok');
+    } catch (err) { mostrarMsg('Error: ' + err.message, 'err'); }
+}
+async function eliminarGuardada() {
+    const e = guardadaSeleccionada();
+    if (e && !e.es_propia) return mostrarMsg(`No podés eliminar una estrategia de ${e.propietario}`, 'err');
+    const nombre = (e && e.nombre) || $('strat-name').value.trim();
+    if (!nombre) return mostrarMsg('Seleccioná o escribí el nombre a eliminar', 'err');
+    if (!confirm(`¿Eliminar la estrategia "${nombre}"?`)) return;
+    try {
+        const r = await fetch(`/api/acciones/estrategias-guardadas/${encodeURIComponent(nombre)}`, { method: 'DELETE', credentials: 'same-origin' });
+        if (!r.ok) { const er = await r.json().catch(() => ({})); throw new Error(er.error || `HTTP ${r.status}`); }
+        $('strat-select').value = '__nueva__';
+        await refrescarGuardadas();
+        $('strat-name').value = '';
+        guardarFormulario();
+        mostrarMsg(`"${nombre}" eliminada`, 'ok');
+    } catch (err) { mostrarMsg('Error: ' + err.message, 'err'); }
 }
 
 async function ejecutar() {
@@ -246,6 +364,7 @@ async function ejecutar() {
         posicionTipo: $('g-pos-tipo').value, posicionValor: Number($('g-pos-valor').value),
         commission: Number($('g-comision').value), slippagePerc: Number($('g-slippage').value), fundingPerc: Number($('g-funding').value),
     };
+    const nombreGuardada = $('strat-name').value.trim();
     guardarFormulario();
     btn.disabled = true; btn.textContent = '⏳ Calculando...';
     $('placeholder').style.display = 'none';
@@ -255,7 +374,7 @@ async function ejecutar() {
         const r = await fetch('/api/acciones/backtest', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(body) });
         const data = await r.json();
         if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
-        ultimo = { ...data, pedido: body };
+        ultimo = { ...data, pedido: { ...body, guardada: nombreGuardada || undefined } };
         filtroTipo = 'Todos'; filtroRazon = 'Todos';
         render();
     } catch (e) {
@@ -339,7 +458,7 @@ function render() {
     const pc = s.netProfit >= 0 ? 'positive' : 'negative';
     const avisos = warnings && warnings.length ? `<div class="aviso">${warnings.map(w => `• ${escHtml(w)}`).join('<br>')}</div>` : '';
     const cab = `<div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap;">
-        <div style="font-size:13px;font-weight:bold;">${escHtml(estrategia.nombre)}</div>
+        <div style="font-size:13px;font-weight:bold;">${ultimo.pedido.guardada ? `${escHtml(ultimo.pedido.guardada)} <span style="color:#94a3b8;font-weight:normal;">· ${escHtml(estrategia.nombre)}</span>` : escHtml(estrategia.nombre)}</div>
         <div style="font-size:11px;color:#94a3b8;">${s.totalTrades} trades · velas ${fFecha(velas.desde)} → ${fFecha(velas.hasta)} (${velas.total.toLocaleString('es-AR')} de 1m, incluye 7 días de calentamiento)</div>
         <div style="margin-left:auto;display:flex;gap:8px;">
             <button id="btn-excel" class="accion-btn" onclick="descargarExcel()" style="border:1px solid #16a34a;background:rgba(22,163,74,.07);color:#16a34a;" ${trades.length ? '' : 'disabled'}>⬇ Excel (${trades.length})</button>
@@ -467,7 +586,7 @@ async function descargarExcel() {
         wsR['!cols'] = [{ wch: 22 }, { wch: 18 }, { wch: 18 }, { wch: 12 }, { wch: 12 }];
         const s = ultimo.stats;
         const wsS = XLSX.utils.aoa_to_sheet([
-            ['Estrategia', ultimo.estrategia.nombre], ['Activo', ultimo.activo.nombre], ['Generado', new Date().toLocaleString('es-AR')],
+            ['Estrategia', ultimo.estrategia.nombre], ['Guardada como', ultimo.pedido.guardada || '—'], ['Activo', ultimo.activo.nombre], ['Generado', new Date().toLocaleString('es-AR')],
             ['Trades', s.totalTrades], ['Win rate %', r(s.winRate, 2)], ['Racha ganadora máx.', s.maxWinStreak], ['Racha perdedora máx.', s.maxLossStreak],
             ['Net profit $', r(s.netProfit, 2)], ['Profit factor', r(s.profitFactor, 3)], ['Max drawdown %', r(s.maxDrawdownPerc, 2)],
             [], ['Pedido (JSON)', JSON.stringify(ultimo.pedido)],
@@ -485,7 +604,7 @@ async function descargarExcel() {
 function prepararGrafico(e) {
     if (!ultimo || !ultimo.trades.length) { e.preventDefault(); return; }
     const trades = ultimo.trades.slice(-300).map(t => ({ type: t.type, reason: t.reason, entryTs: t.entryTs, exitTs: t.exitTs, entryPrice: t.entryPrice, exitPrice: t.exitPrice, tp: t.tp, sl: t.sl }));
-    localStorage.setItem('backtestTradesAcciones', JSON.stringify({ activo: ACTIVO, trades, stratName: ultimo.estrategia.nombre }));
+    localStorage.setItem('backtestTradesAcciones', JSON.stringify({ activo: ACTIVO, trades, stratName: ultimo.pedido.guardada || ultimo.estrategia.nombre }));
 }
 
 (async function iniciar() {
@@ -503,6 +622,8 @@ function prepararGrafico(e) {
     $('sel-estrategia').innerHTML = catalogo.estrategias.map(e => `<option value="${e.id}">${escHtml(e.nombre)}</option>`).join('');
     if (!restaurarFormulario()) aplicarPreset();
     else $('nota-preset').textContent = 'Última configuración usada.';
+    const ultimaGuardada = $('strat-name').value.trim();
+    await refrescarGuardadas(ultimaGuardada || null);
 })();
 </script>
 </body>
