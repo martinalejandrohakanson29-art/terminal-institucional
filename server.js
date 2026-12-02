@@ -1570,7 +1570,8 @@ const BINANCE_BASE       = process.env.BINANCE_BASE || 'https://testnet.binancef
 // Mantenemos un feed por mercado y nunca evaluamos los stops de una cuenta con el precio de otro.
 const WS_PRECIO_BINANCE_POR_ENTORNO = {
     testnet: 'wss://stream.binancefuture.com/ws/btcusdt@aggTrade',
-    real:    'wss://fstream.binance.com/ws/btcusdt@aggTrade',
+    // /market/ws: la ruta vieja /ws de fstream quedó muda (ver lib/exchanges/binance.js).
+    real:    'wss://fstream.binance.com/market/ws/btcusdt@aggTrade',
 };
 
 // Estado de sub-posiciones activas POR CUENTA (uid → array). El exchange netea las
