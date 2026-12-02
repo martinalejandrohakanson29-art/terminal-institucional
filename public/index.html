@@ -605,18 +605,24 @@
         function prepararModoAcciones() {
             const ocultar = id => { const el = document.getElementById(id); if (el) el.style.display = 'none'; };
             ['grupo-exchange', 'grupo-ballenas', 'grupo-estrategia', 'grupo-wspp', 'whale-delta-display',
-             'btn-panel', 'orderbook-container', 'btn-snapshot', 'btn-rango-volumen', 'btn-nav-backtest',
-             'backtest-overlay-bar'].forEach(ocultar);
+             'btn-panel', 'orderbook-container', 'btn-snapshot', 'btn-rango-volumen'].forEach(ocultar);
             document.getElementById('grupo-activo').style.display = 'flex';
             document.getElementById('titulo-seccion').textContent = 'Acciones';
             const nav = document.getElementById('btn-nav-seccion');
             nav.href = '/terminal'; nav.textContent = 'Terminal BTC'; nav.title = 'Volver a la terminal BTC/USDT';
+            actualizarLinkBacktestAcciones();
             // Paneles de order flow / OI que la terminal crea por defecto: sin datos para estos activos.
             chart.removeIndicator('pane_delta', 'VOL_DELTA');
             chart.removeIndicator('pane_deltasum', 'DELTA_ACUM');
             chart.removeIndicator('pane_oi', 'OPEN_INTEREST');
             deltaVisible = false; deltaSumVisible = false; oiVisible = false;
             chart.resize();
+        }
+
+        function actualizarLinkBacktestAcciones() {
+            const bt = document.getElementById('btn-nav-backtest');
+            bt.href = `/acciones/backtest?activo=${encodeURIComponent(activoActual || '')}`;
+            bt.title = 'Backtest de las estrategias NQ sobre este activo';
         }
 
         async function cargarActivos() {
@@ -626,6 +632,7 @@
             sel.innerHTML = activosLista.map(a => `<option value="${a.id}">${a.nombre}</option>`).join('');
             if (!activoInfo()) activoActual = activosLista[0] ? activosLista[0].id : null;
             sel.value = activoActual;
+            actualizarLinkBacktestAcciones();
             actualizarCoberturaActivo();
         }
 
@@ -649,6 +656,7 @@
             registroDibujos = dibujosPorActivo[id] || {};
             history.replaceState(null, '', `/acciones?activo=${encodeURIComponent(id)}`);
             actualizarCoberturaActivo();
+            actualizarLinkBacktestAcciones();
             if (twState.visible) twStart();
             cargarDatos(temporalidadActual);
             cargarVelas15m();
@@ -2477,12 +2485,20 @@
         // ============================================================
         // BACKTEST EN GRÁFICO
         // ============================================================
+        // /acciones usa su propia clave (la escribe /acciones/backtest) y solo dibuja si el
+        // backtest corresponde al activo que está en pantalla.
+        const CLAVE_BACKTEST_GRAFICO = MODO_ACCIONES ? 'backtestTradesAcciones' : 'backtestTrades';
         function cargarBacktestEnGrafico() {
-            if (MODO_ACCIONES) return; // solo BTC
             try {
-                const raw = localStorage.getItem('backtestTrades');
+                const raw = localStorage.getItem(CLAVE_BACKTEST_GRAFICO);
                 if (!raw) return;
-                const { trades, stratName } = JSON.parse(raw);
+                const { trades, stratName, activo } = JSON.parse(raw);
+                if (MODO_ACCIONES && activo !== activoActual) {
+                    chart.removeOverlay({ groupId: 'backtest_trades' });
+                    const barra = document.getElementById('backtest-overlay-bar');
+                    if (barra) barra.style.display = 'none';
+                    return;
+                }
                 if (!trades || trades.length === 0) return;
                 // Quitar autobot entries para evitar superposición con el backtest
                 chart.removeOverlay({ groupId: 'autobot-entradas' });
@@ -2583,7 +2599,7 @@
 
         function limpiarBacktestOverlays() {
             chart.removeOverlay({ groupId: 'backtest_trades' });
-            localStorage.removeItem('backtestTrades');
+            localStorage.removeItem(CLAVE_BACKTEST_GRAFICO);
             const bar = document.getElementById('backtest-overlay-bar');
             if (bar) bar.style.display = 'none';
             // Recargar entradas del autobot ahora que el backtest fue limpiado

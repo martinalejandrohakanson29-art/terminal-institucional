@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Backtest · Acciones</title>
+    <link rel="icon" href="data:,">
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: Arial, sans-serif; background: #f0f2f5; color: #1e1e1e; min-height: 100vh; overflow: hidden; }
+        #header { background: #fff; border-bottom: 1px solid #d1d4dc; padding: 0 20px; display: flex; align-items: center; gap: 16px; height: 48px; }
+        #header h2 { font-size: 1rem; }
+        .back-link { color: #2962FF; text-decoration: none; font-size: 13px; white-space: nowrap; }
+        .back-link:hover { text-decoration: underline; }
+        #main { display: flex; height: calc(100vh - 48px); }
+
+        #form-panel { width: 300px; min-width: 300px; background: #fff; border-right: 1px solid #d1d4dc; overflow-y: auto; }
+        .form-section { border-bottom: 1px solid #f0f2f5; padding: 10px 14px; }
+        .form-section h3, details.grupo > summary { font-size: 10px; font-weight: bold; color: #94a3b8; text-transform: uppercase; letter-spacing: .6px; margin-bottom: 8px; }
+        details.grupo { border-bottom: 1px solid #f0f2f5; padding: 10px 14px; }
+        details.grupo > summary { cursor: pointer; margin-bottom: 0; list-style: none; display: flex; justify-content: space-between; }
+        details.grupo > summary::after { content: '▼'; font-size: 7px; color: #cbd5e1; }
+        details.grupo[open] > summary::after { content: '▲'; }
+        details.grupo[open] > summary { margin-bottom: 8px; }
+        .form-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; gap: 8px; }
+        .form-row label { font-size: 12px; color: #374151; }
+        .form-input { width: 75px; padding: 3px 6px; border: 1px solid #d1d4dc; border-radius: 4px; font-size: 12px; text-align: right; background: #f8fafc; }
+        .form-select { width: 140px; padding: 3px 6px; border: 1px solid #d1d4dc; border-radius: 4px; font-size: 12px; background: #f8fafc; }
+        .form-check { cursor: pointer; accent-color: #2962FF; }
+        .nota { font-size: 10px; color: #94a3b8; line-height: 1.4; margin-top: 4px; }
+        .btn-run { margin: 12px 14px; padding: 10px; background: #2962FF; color: #fff; border: none; border-radius: 6px; font-size: 13px; font-weight: bold; cursor: pointer; width: calc(100% - 28px); }
+        .btn-run:hover:not(:disabled) { background: #1a4fd6; }
+        .btn-run:disabled { background: #94a3b8; cursor: not-allowed; }
+
+        #results-panel { flex: 1; overflow-y: auto; padding: 16px; min-width: 0; }
+        .placeholder { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; color: #94a3b8; gap: 10px; font-size: 14px; text-align: center; }
+        .stats-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
+        .stat-card { background: #fff; border: 1px solid #d1d4dc; border-radius: 8px; padding: 11px 13px; }
+        .stat-label { font-size: 10px; color: #94a3b8; margin-bottom: 3px; text-transform: uppercase; letter-spacing: .3px; }
+        .stat-value { font-size: 17px; font-weight: bold; }
+        .stat-sub { font-size: 11px; color: #64748b; margin-top: 2px; }
+        .positive { color: #26a69a; } .negative { color: #ef5350; } .neutral { color: #1e1e1e; }
+        .box { background: #fff; border: 1px solid #d1d4dc; border-radius: 8px; padding: 14px; margin-bottom: 14px; }
+        .box h3 { font-size: 12px; font-weight: bold; color: #374151; margin-bottom: 10px; }
+        .box.destacado { border-color: #26a69a; box-shadow: 0 0 0 1px rgba(38,166,154,.15); }
+        .dos-col { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+        @media (max-width: 1100px) { .dos-col { grid-template-columns: 1fr; } }
+        .hist-fila { display: flex; align-items: center; gap: 8px; font-size: 11px; margin-bottom: 3px; }
+        .hist-lbl { width: 34px; text-align: right; color: #64748b; font-family: monospace; }
+        .hist-bar { height: 14px; border-radius: 2px; min-width: 2px; }
+        .hist-n { color: #374151; font-family: monospace; }
+        table.tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+        table.tbl th { background: #f8fafc; padding: 6px 10px; text-align: left; font-size: 10px; font-weight: bold; color: #64748b; text-transform: uppercase; border-bottom: 1px solid #f0f2f5; position: sticky; top: 0; }
+        table.tbl td { padding: 5px 10px; border-bottom: 1px solid #f8fafc; }
+        .badge { display: inline-block; padding: 1px 6px; border-radius: 3px; font-size: 10px; font-weight: bold; }
+        .badge-long { background: rgba(38,166,154,.12); color: #26a69a; } .badge-short { background: rgba(239,83,80,.12); color: #ef5350; }
+        .badge-tp { background: rgba(38,166,154,.10); color: #26a69a; } .badge-sl { background: rgba(239,83,80,.10); color: #ef5350; }
+        .badge-be { background: rgba(0,172,193,.10); color: #00acc1; } .badge-time { background: rgba(100,116,139,.10); color: #64748b; }
+        .filter-bar { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+        .filter-btn { padding: 3px 9px; border-radius: 4px; font-size: 11px; cursor: pointer; border: 1px solid #d1d4dc; background: #f8fafc; color: #64748b; }
+        .filter-btn.active { background: #2962FF; color: #fff; border-color: #2962FF; }
+        .accion-btn { padding: 5px 14px; border-radius: 5px; font-size: 12px; font-weight: bold; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; text-decoration: none; }
+        .loading-msg { display: flex; align-items: center; justify-content: center; height: 220px; color: #64748b; font-size: 13px; }
+        .aviso { background: #fff7ed; border: 1px solid #fb923c; border-radius: 8px; padding: 10px 13px; margin-bottom: 14px; font-size: 12px; color: #9a3412; line-height: 1.5; }
+        .racha-chip { display: inline-block; min-width: 22px; text-align: center; padding: 1px 5px; border-radius: 3px; font-size: 10px; font-weight: bold; font-family: monospace; }
+    </style>
+</head>
+<body>
+
+<div id="header">
+    <a id="link-volver" href="/acciones" class="back-link">← Acciones</a>
+    <h2 id="titulo">Backtest</h2>
+    <span style="font-size:11px;color:#94a3b8;margin-left:auto;">Velas 1m de BingX · lógica de los scripts de Pine tal cual · horarios en Argentina (UTC-3)</span>
+</div>
+
+<div id="main">
+    <div id="form-panel">
+        <div class="form-section">
+            <h3>Estrategia</h3>
+            <select id="sel-estrategia" class="form-select" style="width:100%;margin-bottom:8px;" onchange="cambiarEstrategia()"></select>
+            <div class="form-row"><label for="sel-preset">Configuración</label>
+                <select id="sel-preset" class="form-select" onchange="aplicarPreset()">
+                    <option value="codigo">Como el código</option>
+                    <option value="tv_a">Mis corridas TV · 07:00–09:00</option>
+                    <option value="tv_b">Mis corridas TV · 13:00–15:30</option>
+                    <option value="tv_c">Mis corridas TV · 20:00–22:00</option>
+                </select>
+            </div>
+            <div class="nota" id="nota-preset"></div>
+        </div>
+
+        <div class="form-section">
+            <h3>General</h3>
+            <div class="form-row"><label for="g-dias">Días de historial</label><input id="g-dias" class="form-input" type="number" min="1" max="800" value="365"></div>
+            <div class="form-row"><label for="g-capital">Capital inicial ($)</label><input id="g-capital" class="form-input" type="number" min="1" value="1000"></div>
+            <div class="form-row"><label for="g-pos-tipo">Tamaño por entrada</label>
+                <select id="g-pos-tipo" class="form-select" style="width:110px;"><option value="monto_fijo">Monto fijo $</option><option value="porc_capital">% del capital</option></select></div>
+            <div class="form-row"><label for="g-pos-valor">Valor</label><input id="g-pos-valor" class="form-input" type="number" min="0.01" value="1000"></div>
+            <div class="nota">La entrada agregada (Press Winners) usa el mismo tamaño × cantidad adicional / cantidad inicial.</div>
+        </div>
+
+        <div class="form-section">
+            <h3>Costos</h3>
+            <div class="form-row"><label for="g-comision">Comisión % (por lado)</label><input id="g-comision" class="form-input" type="number" min="0" step="0.01" value="0.05"></div>
+            <div class="form-row"><label for="g-slippage">Slippage % (por lado)</label><input id="g-slippage" class="form-input" type="number" min="0" step="0.01" value="0"></div>
+            <div class="form-row"><label for="g-funding">Funding % (cada 8h)</label><input id="g-funding" class="form-input" type="number" step="0.001" value="0"></div>
+            <div class="nota">0,05% = taker de BingX. Poné 0 para comparar con TradingView (tus corridas no tenían comisión). El slippage se aplica a entradas y stops, no a los TP.</div>
+        </div>
+
+        <div id="campos-estrategia"></div>
+
+        <button id="btn-run" class="btn-run" onclick="ejecutar()">▶ Ejecutar Backtest</button>
+    </div>
+
+    <div id="results-panel">
+        <div id="placeholder" class="placeholder">
+            <div style="font-size:34px;">📈</div>
+            <p>Elegí la estrategia y ejecutá el backtest.<br>El foco está en las <b>rachas ganadoras</b>: longitud, frecuencia y qué tan seguido se sostienen.</p>
+        </div>
+        <div id="results" style="display:none;"></div>
+    </div>
+</div>
+
+<script>
+const params = new URLSearchParams(location.search);
+const ACTIVO = (params.get('activo') || 'NASDAQ100').toUpperCase();
+let catalogo = null;              // { estrategias:[{id,nombre,defaults}], exitModes, zonas }
+let ultimo = null;                // último resultado
+let filtroTipo = 'Todos', filtroRazon = 'Todos';
+
+const TFS = [['1', '1m'], ['3', '3m'], ['5', '5m'], ['15', '15m'], ['30', '30m'], ['60', '1h'], ['240', '4h']];
+const ZONAS_LBL = { 'America/Argentina/Buenos_Aires': 'Buenos Aires', 'America/New_York': 'Nueva York', 'Etc/UTC': 'UTC' };
+const DIAS = [['useMonday', 'Lunes'], ['useTuesday', 'Martes'], ['useWednesday', 'Miércoles'], ['useThursday', 'Jueves'], ['useFriday', 'Viernes']];
+const HORARIO = [['useTimeFilter', 'Usar filtro horario'], ['timezone', 'Zona horaria'], ['startHour', 'Hora inicio'], ['startMinute', 'Minuto inicio'], ['endHour', 'Hora fin'], ['endMinute', 'Minuto fin']];
+// Campos y etiquetas iguales a los input() de cada script de Pine.
+const GRUPOS = {
+    nq_ema: [
+        ['Dirección', [['enableLongs', 'Activar LONG'], ['enableShorts', 'Activar SHORT']]],
+        ['Horario', HORARIO, true],
+        ['Días', [['useDayFilter', 'Usar filtro días'], ...DIAS]],
+        ['Gestión', [['stopLossPct', 'SL %'], ['baseTargetR', 'TP normal R']], true],
+        ['Press Winners', [['useAddPosition', 'Activar agregado de posición'], ['addTriggerR', 'Agregar cuando alcanza +R'], ['extendedTargetR', 'TP después del agregado R'], ['moveBaseToBE', 'Mover entrada inicial a BE'], ['baseProtectedR', 'SL entrada inicial después de agregar R']], true],
+        ['Cantidad', [['baseQty', 'Cantidad entrada inicial'], ['addQty', 'Cantidad adicional']]],
+        ['EMAs 1m', [['emaFastLength', 'EMA rápida'], ['emaMidLength', 'EMA media'], ['emaSlowLength', 'EMA lenta']]],
+        ['EMAs 5m', [['use5mEmaFilter', 'Usar alineación EMA 5m']]],
+        ['DI', [['useDIFilter', 'Usar filtro DI'], ['diTf', 'Timeframe DI'], ['diLength', 'Período DI'], ['adxSmoothing', 'Suavizado ADX'], ['diLongThreshold', 'DI+ mínimo LONG'], ['diShortThreshold', 'DI- mínimo SHORT'], ['useDIDominance', 'Exigir DI dominante']]],
+        ['Filtro Macro', [['useMacroFilter', 'Usar filtro EMA macro'], ['macroTf', 'Timeframe EMA macro'], ['macroEmaLength', 'Período EMA macro']]],
+        ['Pivot Breakout', [['pivotTf', 'Timeframe Pivot'], ['pivotLeft', 'Pivot izquierda'], ['pivotRight', 'Pivot derecha'], ['useBreakDistanceFilter', 'Usar distancia mínima'], ['minBreakDistancePct', 'Distancia mínima %']]],
+        ['Confirmación agregado', [['requireEmaConfirm', 'Confirmar EMAs 1m'], ['require5mConfirm', 'Confirmar EMAs 5m'], ['requireDIConfirm', 'Confirmar DI'], ['requireDIDominanceAdd', 'Confirmar dominancia DI'], ['requirePriceEMA21', 'Precio del lado de EMA21']]],
+    ],
+    nq_sweep: [
+        ['Dirección', [['enableLongs', 'Activar LONG'], ['enableShorts', 'Activar SHORT']]],
+        ['Horario', HORARIO, true],
+        ['Días', [['useDayFilter', 'Usar filtro días'], ...DIAS]],
+        ['Gestión', [['exitMode', 'Modo salida'], ['riskReward', 'Ratio TP'], ['stopLossPct', 'SL %'], ['manualTPPct', 'TP manual %'], ['structuralBufferPct', 'Buffer SL estructural %']], true],
+        ['Liquidez', [['liquidityPivotTf', 'TF Pivot liquidez'], ['pivotLeft', 'Pivot izquierda'], ['pivotRight', 'Pivot derecha'], ['useSweepDistance', 'Usar barrida mínima'], ['minSweepPct', 'Barrida mínima %']]],
+        ['Sobreextensión', [['useExtensionFilter', 'Usar sobreextensión EMA'], ['extensionTf', 'TF EMA extensión'], ['extensionEmaLength', 'Período EMA extensión'], ['minExtensionPct', 'Extensión mínima %']]],
+        ['DI', [['useDIFilter', 'Usar DI'], ['diTf', 'TF DI'], ['diLength', 'Período DI'], ['adxSmoothing', 'Suavizado ADX'], ['diMin', 'DI mínimo previo'], ['requireDILoss', 'Exigir pérdida de fuerza DI']]],
+        ['Macro', [['useMacroFilter', 'Usar EMA macro'], ['macroTf', 'TF EMA macro'], ['macroEmaLength', 'Período EMA macro']]],
+        ['Confirmación', [['microPivotTf', 'TF microestructura'], ['microLeft', 'Micro pivot izquierda'], ['microRight', 'Micro pivot derecha'], ['useMicroConfirmation', 'Esperar ruptura microestructura'], ['maxBarsAfterSweep', 'Máx velas después del sweep']]],
+    ],
+};
+// Configuraciones deducidas de tus exportaciones de TradingView (MNQ1!, 1m, hora Buenos Aires).
+const FRANJAS = { tv_a: [7, 0, 9, 0], tv_b: [13, 0, 15, 30], tv_c: [20, 0, 22, 0] };
+function presetTV(est, k) {
+    const [sh, sm, eh, em] = FRANJAS[k];
+    const h = { timezone: 'America/Argentina/Buenos_Aires', startHour: sh, startMinute: sm, endHour: eh, endMinute: em };
+    return est === 'nq_ema'
+        ? { ...h, stopLossPct: 0.84, baseTargetR: 0.45, extendedTargetR: 0.45, addTriggerR: 0.30 }
+        : { ...h, exitMode: 'Percent + Ratio', stopLossPct: 0.84, riskReward: k === 'tv_b' ? 0.40 : 0.45 };
+}
+
+const $ = id => document.getElementById(id);
+const estrategiaActual = () => $('sel-estrategia').value;
+const defaultsDe = id => catalogo.estrategias.find(e => e.id === id).defaults;
+function escHtml(s) { return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+function f2(v) { return Number(v).toFixed(2); }
+function fUSD(v) { return `${v >= 0 ? '+' : '-'}$${Math.abs(v).toFixed(2)}`; }
+function fTs(ts, conAnio) {
+    const d = new Date(ts - 3 * 3600000), p = n => String(n).padStart(2, '0');
+    return `${conAnio ? d.getUTCFullYear() + '-' : ''}${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+}
+function fFecha(ts) { const d = new Date(ts - 3 * 3600000); return d.toISOString().slice(0, 10); }
+
+function inputPara(clave, valor) {
+    const id = `p-${clave}`;
+    if (typeof valor === 'boolean') return `<input id="${id}" type="checkbox" class="form-check" ${valor ? 'checked' : ''}>`;
+    if (/Tf$/.test(clave)) return `<select id="${id}" class="form-select" style="width:80px;">${TFS.map(([v, l]) => `<option value="${v}" ${v === valor ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+    if (clave === 'timezone') return `<select id="${id}" class="form-select" style="width:120px;">${catalogo.zonas.map(z => `<option value="${z}" ${z === valor ? 'selected' : ''}>${ZONAS_LBL[z] || z}</option>`).join('')}</select>`;
+    if (clave === 'exitMode') return `<select id="${id}" class="form-select">${catalogo.exitModes.map(m => `<option ${m === valor ? 'selected' : ''}>${m}</option>`).join('')}</select>`;
+    return `<input id="${id}" type="number" class="form-input" step="any" value="${valor}">`;
+}
+function renderCampos(valores) {
+    const est = estrategiaActual();
+    $('campos-estrategia').innerHTML = GRUPOS[est].map(([titulo, campos, abierto]) => `
+        <details class="grupo" ${abierto ? 'open' : ''}><summary>${titulo}</summary>
+            ${campos.map(([k, lbl]) => `<div class="form-row"><label for="p-${k}">${lbl}</label>${inputPara(k, valores[k])}</div>`).join('')}
+        </details>`).join('');
+}
+function leerCampos() {
+    const def = defaultsDe(estrategiaActual()), out = {};
+    for (const [k, v] of Object.entries(def)) {
+        const el = $(`p-${k}`);
+        if (!el) { out[k] = v; continue; }
+        out[k] = typeof v === 'boolean' ? el.checked : typeof v === 'number' ? Number(el.value) : el.value;
+    }
+    return out;
+}
+function cambiarEstrategia() { $('sel-preset').value = 'codigo'; aplicarPreset(); }
+function aplicarPreset() {
+    const est = estrategiaActual(), k = $('sel-preset').value;
+    const valores = { ...defaultsDe(est), ...(k === 'codigo' ? {} : presetTV(est, k)) };
+    renderCampos(valores);
+    $('nota-preset').textContent = k === 'codigo'
+        ? 'Inputs por defecto del script de Pine.'
+        : est === 'nq_ema'
+            ? 'Deducido de tu export: SL 0,84%, TP 0,45R, agregado a +0,30R con TP extendido 0,45R, franja en hora de Buenos Aires.'
+            : `Deducido de tu export: salida por porcentaje (SL 0,84%, TP ${k === 'tv_b' ? '0,40' : '0,45'}R), franja en hora de Buenos Aires.`;
+}
+
+function guardarFormulario() {
+    try {
+        localStorage.setItem('accionesBacktestForm', JSON.stringify({
+            estrategia: estrategiaActual(), preset: $('sel-preset').value, valores: leerCampos(),
+            general: ['g-dias', 'g-capital', 'g-pos-tipo', 'g-pos-valor', 'g-comision', 'g-slippage', 'g-funding'].reduce((o, id) => (o[id] = $(id).value, o), {}),
+        }));
+    } catch (_) {}
+}
+function restaurarFormulario() {
+    try {
+        const f = JSON.parse(localStorage.getItem('accionesBacktestForm') || 'null');
+        if (!f || !GRUPOS[f.estrategia]) return false;
+        $('sel-estrategia').value = f.estrategia;
+        $('sel-preset').value = f.preset || 'codigo';
+        Object.entries(f.general || {}).forEach(([id, v]) => { if ($(id)) $(id).value = v; });
+        renderCampos({ ...defaultsDe(f.estrategia), ...(f.valores || {}) });
+        return true;
+    } catch (_) { return false; }
+}
+
+async function ejecutar() {
+    const btn = $('btn-run');
+    const body = {
+        activo: ACTIVO, estrategia: estrategiaActual(), params: leerCampos(),
+        lookbackDays: Number($('g-dias').value), initialCapital: Number($('g-capital').value),
+        posicionTipo: $('g-pos-tipo').value, posicionValor: Number($('g-pos-valor').value),
+        commission: Number($('g-comision').value), slippagePerc: Number($('g-slippage').value), fundingPerc: Number($('g-funding').value),
+    };
+    guardarFormulario();
+    btn.disabled = true; btn.textContent = '⏳ Calculando...';
+    $('placeholder').style.display = 'none';
+    $('results').style.display = 'block';
+    $('results').innerHTML = '<div class="loading-msg">Ejecutando backtest sobre velas de 1 minuto…</div>';
+    try {
+        const r = await fetch('/api/acciones/backtest', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(body) });
+        const data = await r.json();
+        if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+        ultimo = { ...data, pedido: body };
+        filtroTipo = 'Todos'; filtroRazon = 'Todos';
+        render();
+    } catch (e) {
+        $('results').innerHTML = `<div class="loading-msg" style="color:#ef5350;">Error: ${escHtml(e.message)}</div>`;
+    } finally {
+        btn.disabled = false; btn.textContent = '▶ Ejecutar Backtest';
+    }
+}
+
+// ── Rachas ───────────────────────────────────────────────────────────
+function htmlHistograma(hist, color) {
+    const ent = Object.entries(hist).map(([k, v]) => [Number(k), v]).sort((a, b) => a[0] - b[0]);
+    if (!ent.length) return '<div class="nota">Sin rachas.</div>';
+    const max = Math.max(...ent.map(e => e[1]));
+    return ent.map(([k, v]) => `<div class="hist-fila"><span class="hist-lbl">${k}</span>
+        <span class="hist-bar" style="width:${Math.max(2, v / max * 260)}px;background:${color};"></span><span class="hist-n">${v}</span></div>`).join('');
+}
+function htmlRachas(ra, s) {
+    const mg = ra.maxGanadora, mp = ra.maxPerdedora;
+    const act = ra.actual;
+    const actTxt = act ? `<span class="${act.signo > 0 ? 'positive' : 'negative'}">${act.n} ${act.signo > 0 ? 'ganadora' : 'perdedora'}${act.n > 1 ? 's' : ''}</span>` : '—';
+    const tras = ra.probTrasGanadas.filter(x => x.n > 0);
+    const trasP = (ra.probTrasPerdidas || []).filter(x => x.n > 0);
+    const base = s.totalTrades ? s.winners / s.totalTrades * 100 : 0;
+    const baseP = s.totalTrades ? s.losers / s.totalTrades * 100 : 0;
+    const cuenta = (h, min) => Object.entries(h).filter(([k]) => +k >= min).reduce((a, [, v]) => a + v, 0);
+    const tablaRachas = (lista, ganadora) => `<div style="max-height:260px;overflow-y:auto;"><table class="tbl"><thead><tr><th>${ganadora ? 'Ganadas' : 'Perdidas'}</th><th>Desde</th><th>Hasta</th><th>Días</th><th>PnL $</th><th>Trades #</th></tr></thead><tbody>
+        ${(lista || []).map(r => `<tr><td><span class="racha-chip" style="background:${ganadora ? 'rgba(38,166,154,.15);color:#26a69a' : 'rgba(239,83,80,.12);color:#ef5350'};">${r.n}</span></td>
+            <td>${fTs(r.desde, true)}</td><td>${fTs(r.hasta, true)}</td><td>${f2((r.hasta - r.desde) / 86400000)}</td>
+            <td class="${r.pnl >= 0 ? 'positive' : 'negative'}">${fUSD(r.pnl)}</td><td style="color:#94a3b8;">${r.desdeIdx + 1}–${r.hastaIdx + 1}</td></tr>`).join('')}
+        </tbody></table></div>`;
+    return `
+    <div class="stats-grid">
+        <div class="stat-card"><div class="stat-label">Racha ganadora máx.</div>
+            <div class="stat-value positive">${mg ? mg.n : 0}</div>
+            <div class="stat-sub">${mg ? `${fFecha(mg.desde)} → ${fFecha(mg.hasta)}` : '—'}</div></div>
+        <div class="stat-card"><div class="stat-label">Racha ganadora prom. / mediana</div>
+            <div class="stat-value neutral" style="font-size:15px;">${f2(ra.promGanadora)} / ${ra.medianaGanadora}</div>
+            <div class="stat-sub">${ra.cantGanadoras} rachas ganadoras</div></div>
+        <div class="stat-card"><div class="stat-label">Ganadoras de 3 o más</div>
+            <div class="stat-value positive">${cuenta(ra.histGanadoras, 3)}</div>
+            <div class="stat-sub">de 5+: ${cuenta(ra.histGanadoras, 5)}</div></div>
+        <div class="stat-card"><div class="stat-label">Racha perdedora máx.</div>
+            <div class="stat-value negative">${mp ? mp.n : 0}</div>
+            <div class="stat-sub">${mp ? `${fFecha(mp.desde)} → ${fFecha(mp.hasta)}` : '—'}</div></div>
+        <div class="stat-card"><div class="stat-label">Racha perdedora prom. / mediana</div>
+            <div class="stat-value neutral" style="font-size:15px;">${f2(ra.promPerdedora)} / ${ra.medianaPerdedora}</div>
+            <div class="stat-sub">${ra.cantPerdedoras} rachas perdedoras</div></div>
+        <div class="stat-card"><div class="stat-label">Perdedoras de 3 o más</div>
+            <div class="stat-value negative">${cuenta(ra.histPerdedoras, 3)}</div>
+            <div class="stat-sub">de 5+: ${cuenta(ra.histPerdedoras, 5)}</div></div>
+        <div class="stat-card"><div class="stat-label">Racha actual</div>
+            <div class="stat-value" style="font-size:15px;">${actTxt}</div>
+            <div class="stat-sub">${act ? `desde ${fFecha(act.desde)}` : ''}</div></div>
+    </div>
+    <div class="dos-col">
+        <div class="box destacado"><h3>Rachas ganadoras por longitud (cantidad de veces)</h3>${htmlHistograma(ra.histGanadoras, '#26a69a')}
+            <h3 style="margin-top:14px;">Rachas perdedoras por longitud</h3>${htmlHistograma(ra.histPerdedoras, '#ef5350')}</div>
+        <div class="box destacado"><h3>¿Se sostiene la racha? — % de ganar el próximo trade después de k ganadas seguidas</h3>
+            <table class="tbl"><thead><tr><th>Ganadas seguidas antes</th><th>Casos</th><th>Ganó el siguiente</th><th>%</th></tr></thead><tbody>
+            ${tras.map(x => `<tr><td>${x.k === 0 ? '0 (tras pérdida / inicio)' : x.k}</td><td>${x.n}</td><td>${x.ganadas}</td>
+                <td style="font-weight:bold;color:${x.pct >= base ? '#26a69a' : '#ef5350'};">${f2(x.pct)}%</td></tr>`).join('')}
+            </tbody></table>
+            <div class="nota">Verde = por encima del win rate general (${f2(base)}%). Con pocos casos el porcentaje es poco confiable.</div>
+            <h3 style="margin-top:14px;">% de perder el próximo trade después de k perdidas seguidas</h3>
+            <table class="tbl"><thead><tr><th>Perdidas seguidas antes</th><th>Casos</th><th>Perdió el siguiente</th><th>%</th></tr></thead><tbody>
+            ${trasP.map(x => `<tr><td>${x.k === 0 ? '0 (tras ganancia / inicio)' : x.k}</td><td>${x.n}</td><td>${x.perdidas}</td>
+                <td style="font-weight:bold;color:${x.pct > baseP ? '#ef5350' : '#26a69a'};">${f2(x.pct)}%</td></tr>`).join('')}
+            </tbody></table>
+            <div class="nota">Rojo = por encima del % de pérdidas general (${f2(baseP)}%): las pérdidas tienden a encadenarse.</div></div>
+    </div>
+    <div class="dos-col">
+        <div class="box"><h3>Mejores rachas ganadoras</h3>${tablaRachas(ra.topGanadoras, true)}</div>
+        <div class="box"><h3>Peores rachas perdedoras</h3>${tablaRachas(ra.topPerdedoras, false)}</div>
+    </div>`;
+}
+
+// ── Render ───────────────────────────────────────────────────────────
+function render() {
+    const { stats: s, trades, equity, rachas, warnings, estrategia, velas } = ultimo;
+    const pc = s.netProfit >= 0 ? 'positive' : 'negative';
+    const avisos = warnings && warnings.length ? `<div class="aviso">${warnings.map(w => `• ${escHtml(w)}`).join('<br>')}</div>` : '';
+    const cab = `<div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap;">
+        <div style="font-size:13px;font-weight:bold;">${escHtml(estrategia.nombre)}</div>
+        <div style="font-size:11px;color:#94a3b8;">${s.totalTrades} trades · velas ${fFecha(velas.desde)} → ${fFecha(velas.hasta)} (${velas.total.toLocaleString('es-AR')} de 1m, incluye 7 días de calentamiento)</div>
+        <div style="margin-left:auto;display:flex;gap:8px;">
+            <button id="btn-excel" class="accion-btn" onclick="descargarExcel()" style="border:1px solid #16a34a;background:rgba(22,163,74,.07);color:#16a34a;" ${trades.length ? '' : 'disabled'}>⬇ Excel (${trades.length})</button>
+            <a class="accion-btn" href="/acciones?activo=${encodeURIComponent(ACTIVO)}" target="_blank" rel="noopener" onclick="prepararGrafico(event)" style="border:1px solid #2962FF;background:rgba(41,98,255,.07);color:#2962FF;">📈 Ver en gráfico</a>
+        </div></div>`;
+    if (!s.totalTrades) {
+        $('results').innerHTML = avisos + cab + '<div class="loading-msg">Sin trades en el período con esta configuración.</div>';
+        return;
+    }
+    const statsHTML = `<div class="stats-grid">
+        <div class="stat-card"><div class="stat-label">Win Rate</div><div class="stat-value ${s.winRate >= 50 ? 'positive' : 'negative'}">${f2(s.winRate)}%</div><div class="stat-sub">${s.winners}W / ${s.losers}L</div></div>
+        <div class="stat-card"><div class="stat-label">Net Profit</div><div class="stat-value ${pc}">${fUSD(s.netProfit)}</div><div class="stat-sub ${pc}">${s.netProfit >= 0 ? '+' : ''}${f2(s.netProfitPerc)}%</div></div>
+        <div class="stat-card"><div class="stat-label">Total Trades</div><div class="stat-value neutral">${s.totalTrades}</div><div class="stat-sub">L: ${s.longsCount} | S: ${s.shortsCount}${s.agregados ? ` · ${s.agregados} con agregado` : ''}</div></div>
+        <div class="stat-card"><div class="stat-label">Profit Factor</div><div class="stat-value ${s.profitFactor == null || s.profitFactor >= 1 ? 'positive' : 'negative'}">${s.profitFactor == null ? '∞' : f2(s.profitFactor)}</div><div class="stat-sub">Ganancias / Pérdidas</div></div>
+        <div class="stat-card"><div class="stat-label">Max Drawdown</div><div class="stat-value ${s.maxDrawdownPerc < 10 ? 'positive' : 'negative'}">${f2(s.maxDrawdownPerc)}%</div><div class="stat-sub">Desde el pico</div></div>
+        <div class="stat-card"><div class="stat-label">Avg Win / Avg Loss</div><div class="stat-value neutral" style="font-size:14px;">${f2(s.avgWinPerc)}% / ${f2(s.avgLossPerc)}%</div><div class="stat-sub">sobre el tamaño de la entrada inicial</div></div>
+    </div>`;
+    const totalR = Object.values(s.exitReasons).reduce((a, b) => a + b, 0) || 1;
+    const salidas = `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;font-size:12px;align-items:center;"><span style="color:#64748b;">Salidas:</span>
+        ${Object.entries(s.exitReasons).sort((a, b) => b[1] - a[1]).map(([r, n]) => `<span class="box" style="padding:6px 10px;margin:0;">${r} <b>${n}</b> <span style="color:#94a3b8;font-size:10px;">${(n / totalR * 100).toFixed(0)}%</span></span>`).join('')}</div>`;
+    const eq = equity.length > 1 ? `<div class="box"><h3>Curva de capital — $${f2(ultimo.pedido.initialCapital)} → $${f2(s.finalCapital)}</h3>${svgEquity(equity, ultimo.pedido.initialCapital)}</div>` : '';
+    $('results').innerHTML = avisos + cab + '<h3 style="font-size:12px;color:#26a69a;margin:4px 0 8px;text-transform:uppercase;letter-spacing:.5px;">Rachas</h3>'
+        + htmlRachas(rachas, s) + statsHTML + eq + salidas + '<div id="tabla-trades"></div>';
+    renderTabla();
+}
+
+function rachaCorriendo(trades) {
+    let k = 0;
+    return trades.map(t => { const sg = t.pnlAbs > 0 ? 1 : t.pnlAbs < 0 ? -1 : 0; k = sg === 0 ? 0 : (Math.sign(k) === sg ? k + sg : sg); return k; });
+}
+function setFiltro(tipo, v) { if (tipo === 't') filtroTipo = v; else filtroRazon = v; renderTabla(); }
+function renderTabla() {
+    const trades = ultimo.trades, rc = rachaCorriendo(trades);
+    const filas = trades.map((t, i) => ({ t, i, r: rc[i] })).filter(x => (filtroTipo === 'Todos' || x.t.type === filtroTipo) && (filtroRazon === 'Todos' || x.t.reason === filtroRazon));
+    const razones = [...new Set(trades.map(t => t.reason))];
+    const btn = (tipo, v, act) => `<button class="filter-btn ${act === v ? 'active' : ''}" onclick="setFiltro('${tipo}','${v}')">${v}</button>`;
+    const badgeR = r => ({ TP: 'badge-tp', SL: 'badge-sl', BE: 'badge-be' })[r] || 'badge-time';
+    const mostrar = filas.slice().reverse().slice(0, 500);
+    $('tabla-trades').innerHTML = `<div class="box" style="padding:0;overflow:hidden;">
+        <div style="padding:11px 13px;border-bottom:1px solid #f0f2f5;">
+            <div style="font-size:12px;font-weight:bold;color:#374151;margin-bottom:8px;">Operaciones (${filas.length}${mostrar.length < filas.length ? `, mostrando las últimas ${mostrar.length}` : ''})</div>
+            <div class="filter-bar"><span class="nota">Tipo:</span>${['Todos', 'Long', 'Short'].map(v => btn('t', v, filtroTipo)).join('')}
+                <span class="nota">Razón:</span>${['Todos', ...razones].map(v => btn('r', v, filtroRazon)).join('')}</div></div>
+        <div style="max-height:460px;overflow-y:auto;"><table class="tbl"><thead><tr>
+            <th>#</th><th>Tipo</th><th>Entrada ARG</th><th>Salida ARG</th><th>PnL %</th><th>PnL $</th><th>Racha</th><th>Razón</th><th>Capital</th></tr></thead><tbody>
+        ${mostrar.map(({ t, i, r }) => {
+            const col = t.pnlAbs >= 0 ? '#26a69a' : '#ef5350';
+            const add = t.agregado ? `<br><span style="color:#64748b;font-size:10px;">+ agregado @ ${f2(t.addEntryPrice)}</span>` : '';
+            return `<tr><td style="color:#94a3b8;font-size:11px;">${i + 1}</td>
+                <td><span class="badge ${t.type === 'Long' ? 'badge-long' : 'badge-short'}">${t.type}</span></td>
+                <td style="font-family:monospace;font-size:11px;">${fTs(t.entryTs, true)}<br><span style="color:#94a3b8;">${f2(t.entryPrice)} · SL ${f2(t.sl)} · TP ${f2(t.tp)}</span>${add}</td>
+                <td style="font-family:monospace;font-size:11px;">${fTs(t.exitTs, true)}<br><span style="color:#94a3b8;">${f2(t.exitPrice)}</span></td>
+                <td style="color:${col};font-weight:bold;">${t.pnlPerc >= 0 ? '+' : ''}${f2(t.pnlPerc)}%</td>
+                <td style="color:${col};">${fUSD(t.pnlAbs)}</td>
+                <td><span class="racha-chip" style="background:${r > 0 ? 'rgba(38,166,154,.15)' : r < 0 ? 'rgba(239,83,80,.12)' : '#f0f2f5'};color:${r > 0 ? '#26a69a' : r < 0 ? '#ef5350' : '#64748b'};">${r > 0 ? r + 'W' : r < 0 ? -r + 'L' : '0'}</span></td>
+                <td><span class="badge ${badgeR(t.reason)}">${t.reason}</span></td>
+                <td style="font-family:monospace;font-size:11px;">$${f2(t.capital)}</td></tr>`;
+        }).join('')}
+        </tbody></table></div></div>`;
+}
+
+function svgEquity(eq, ini) {
+    const W = 900, H = 160, P = { t: 10, r: 10, b: 22, l: 60 }, cw = W - P.l - P.r, ch = H - P.t - P.b;
+    const vals = eq.map(p => p.v), mn = Math.min(...vals, ini), mx = Math.max(...vals, ini), rg = mx - mn || 1;
+    const sx = i => P.l + i / (eq.length - 1) * cw, sy = v => P.t + ch - (v - mn) / rg * ch;
+    const d = eq.map((p, i) => `${i ? 'L' : 'M'}${sx(i).toFixed(1)},${sy(p.v).toFixed(1)}`).join(' ');
+    const by = sy(ini).toFixed(1), col = vals[vals.length - 1] >= ini ? '#26a69a' : '#ef5350';
+    const step = Math.max(1, Math.floor(eq.length / 6));
+    const xt = eq.map((p, i) => [p, i]).filter(([, i]) => i % step === 0 || i === eq.length - 1);
+    return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:160px;display:block;">
+        <line x1="${P.l}" y1="${by}" x2="${W - P.r}" y2="${by}" stroke="#e2e8f0" stroke-dasharray="4,3"/>
+        <path d="${d} L${sx(eq.length - 1).toFixed(1)},${by} L${P.l},${by} Z" fill="${col}" fill-opacity=".12"/>
+        <path d="${d}" fill="none" stroke="${col}" stroke-width="1.8"/>
+        ${[mn, (mn + mx) / 2, mx].map(v => `<text x="${P.l - 7}" y="${sy(v).toFixed(1)}" text-anchor="end" font-size="9" fill="#94a3b8" dominant-baseline="middle">$${Math.round(v)}</text>`).join('')}
+        ${xt.map(([p, i]) => `<text x="${sx(i).toFixed(1)}" y="${H - 4}" text-anchor="middle" font-size="9" fill="#94a3b8">${fFecha(p.ts).slice(5)}</text>`).join('')}
+        <line x1="${P.l}" y1="${P.t + ch}" x2="${W - P.r}" y2="${P.t + ch}" stroke="#d1d4dc"/></svg>`;
+}
+
+// ── Excel / gráfico ──────────────────────────────────────────────────
+function cargarSheetJS() {
+    if (window.XLSX) return Promise.resolve(window.XLSX);
+    return new Promise((res, rej) => {
+        const sc = document.createElement('script');
+        sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+        sc.onload = () => window.XLSX ? res(window.XLSX) : rej(new Error('XLSX no disponible'));
+        sc.onerror = () => rej(new Error('No se pudo cargar la librería de Excel'));
+        document.head.appendChild(sc);
+    });
+}
+function fechaARG(ts) { const d = new Date(Number(ts) - 3 * 3600000); return new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours(), d.getUTCMinutes()); }
+async function descargarExcel() {
+    if (!ultimo || !ultimo.trades.length) return;
+    const btn = $('btn-excel'), txt = btn.innerHTML;
+    btn.disabled = true; btn.textContent = '⏳ Generando...';
+    try {
+        const XLSX = await cargarSheetJS();
+        const r = (v, d) => Number.isFinite(Number(v)) && v !== null ? Math.round(v * 10 ** d) / 10 ** d : null;
+        const rc = rachaCorriendo(ultimo.trades);
+        const filas = ultimo.trades.map((t, i) => ({
+            '#': i + 1, 'Tipo': t.type, 'Señal (ARG)': fechaARG(t.signalTs), 'Entrada (ARG)': fechaARG(t.entryTs), 'Precio entrada': r(t.entryPrice, 2),
+            'Salida (ARG)': fechaARG(t.exitTs), 'Precio salida': r(t.exitPrice, 2), 'Duración (min)': Math.round((t.exitTs - t.entryTs) / 60000),
+            'Razón': t.reason, 'SL': r(t.sl, 2), 'TP': r(t.tp, 2), 'Agregado': t.agregado ? 'Sí' : 'No', 'Precio agregado': r(t.addEntryPrice, 2),
+            'PnL %': r(t.pnlPerc, 4), 'PnL $': r(t.pnlAbs, 4), 'Comisión $': r(t.fees, 4), 'Racha': rc[i] > 0 ? `${rc[i]}W` : rc[i] < 0 ? `${-rc[i]}L` : '0',
+            'Capital': r(t.capital, 2),
+        }));
+        const ws = XLSX.utils.json_to_sheet(filas, { cellDates: true });
+        const cab = Object.keys(filas[0]), rango = XLSX.utils.decode_range(ws['!ref']);
+        cab.forEach((h, c) => { if (!/\(ARG\)/.test(h)) return; for (let R = 1; R <= rango.e.r; R++) { const cell = ws[XLSX.utils.encode_cell({ r: R, c })]; if (cell && cell.t === 'd') cell.z = 'yyyy-mm-dd hh:mm'; } });
+        ws['!cols'] = cab.map(h => ({ wch: /\(ARG\)/.test(h) ? 17 : Math.max(9, h.length + 2) }));
+        ws['!autofilter'] = { ref: ws['!ref'] };
+        const ra = ultimo.rachas;
+        const wsR = XLSX.utils.aoa_to_sheet([
+            ['Rachas ganadoras', 'Desde (ARG)', 'Hasta (ARG)', 'PnL $', 'Trades #'],
+            ...ra.topGanadoras.map(x => [x.n, fechaARG(x.desde), fechaARG(x.hasta), r(x.pnl, 2), `${x.desdeIdx + 1}-${x.hastaIdx + 1}`]),
+            [], ['Rachas perdedoras', 'Desde (ARG)', 'Hasta (ARG)', 'PnL $', 'Trades #'],
+            ...(ra.topPerdedoras || []).map(x => [x.n, fechaARG(x.desde), fechaARG(x.hasta), r(x.pnl, 2), `${x.desdeIdx + 1}-${x.hastaIdx + 1}`]),
+            [], ['Longitud', 'Rachas ganadoras', 'Rachas perdedoras'],
+            ...[...new Set([...Object.keys(ra.histGanadoras), ...Object.keys(ra.histPerdedoras)].map(Number))].sort((a, b) => a - b)
+                .map(k => [k, ra.histGanadoras[k] || 0, ra.histPerdedoras[k] || 0]),
+            [], ['Ganadas seguidas antes', 'Casos', 'Ganó el siguiente', '%'],
+            ...ra.probTrasGanadas.map(x => [x.k, x.n, x.ganadas, r(x.pct, 2)]),
+            [], ['Perdidas seguidas antes', 'Casos', 'Perdió el siguiente', '%'],
+            ...(ra.probTrasPerdidas || []).map(x => [x.k, x.n, x.perdidas, r(x.pct, 2)]),
+        ], { cellDates: true });
+        wsR['!cols'] = [{ wch: 22 }, { wch: 18 }, { wch: 18 }, { wch: 12 }, { wch: 12 }];
+        const s = ultimo.stats;
+        const wsS = XLSX.utils.aoa_to_sheet([
+            ['Estrategia', ultimo.estrategia.nombre], ['Activo', ultimo.activo.nombre], ['Generado', new Date().toLocaleString('es-AR')],
+            ['Trades', s.totalTrades], ['Win rate %', r(s.winRate, 2)], ['Racha ganadora máx.', s.maxWinStreak], ['Racha perdedora máx.', s.maxLossStreak],
+            ['Net profit $', r(s.netProfit, 2)], ['Profit factor', r(s.profitFactor, 3)], ['Max drawdown %', r(s.maxDrawdownPerc, 2)],
+            [], ['Pedido (JSON)', JSON.stringify(ultimo.pedido)],
+        ]);
+        wsS['!cols'] = [{ wch: 22 }, { wch: 70 }];
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, 'Trades');
+        XLSX.utils.book_append_sheet(wb, wsR, 'Rachas');
+        XLSX.utils.book_append_sheet(wb, wsS, 'Resumen');
+        XLSX.writeFile(wb, `backtest_${ultimo.estrategia.id}_${ACTIVO}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    } catch (e) { alert('Error al generar el Excel: ' + e.message); }
+    finally { btn.disabled = false; btn.innerHTML = txt; }
+}
+// Mismo mecanismo que /estrategias → /terminal, pero con clave propia y atado al activo.
+function prepararGrafico(e) {
+    if (!ultimo || !ultimo.trades.length) { e.preventDefault(); return; }
+    const trades = ultimo.trades.slice(-300).map(t => ({ type: t.type, reason: t.reason, entryTs: t.entryTs, exitTs: t.exitTs, entryPrice: t.entryPrice, exitPrice: t.exitPrice, tp: t.tp, sl: t.sl }));
+    localStorage.setItem('backtestTradesAcciones', JSON.stringify({ activo: ACTIVO, trades, stratName: ultimo.estrategia.nombre }));
+}
+
+(async function iniciar() {
+    const me = await fetch('/api/auth/me', { credentials: 'same-origin' });
+    if (!me.ok) { location.replace('/'); return; }
+    $('link-volver').href = `/acciones?activo=${encodeURIComponent(ACTIVO)}`;
+    try {
+        const act = await (await fetch('/api/acciones/activos', { credentials: 'same-origin' })).json();
+        const a = act.find(x => x.id === ACTIVO);
+        $('titulo').textContent = `Backtest · ${a ? a.nombre : ACTIVO}`;
+        document.title = `Backtest · ${a ? a.nombre : ACTIVO}`;
+        if (a && a.primera) $('g-dias').max = Math.ceil((Date.now() - a.primera) / 86400000);
+    } catch (_) {}
+    catalogo = await (await fetch('/api/acciones/estrategias', { credentials: 'same-origin' })).json();
+    $('sel-estrategia').innerHTML = catalogo.estrategias.map(e => `<option value="${e.id}">${escHtml(e.nombre)}</option>`).join('');
+    if (!restaurarFormulario()) aplicarPreset();
+    else $('nota-preset').textContent = 'Última configuración usada.';
+})();
+</script>
+</body>
+</html>

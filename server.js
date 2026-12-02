@@ -3939,6 +3939,50 @@ app.get('/api/klines', autenticar, async (req, res) => {
     }
 });
 
+// ── Backtest de /acciones: estrategias de Pine portadas (lib/estrategias-nq.js) ──
+const estrategiasNQ = require('./lib/estrategias-nq');
+const ESTRATEGIAS_ACCIONES = {
+    nq_ema: 'NQ EMA + DI + Pivot Breakout + Press Winners',
+    nq_sweep: 'NQ LIQUIDEZ Sweep Reversal + Micro Break',
+};
+app.get('/api/acciones/estrategias', autenticar, (req, res) => {
+    res.json({
+        estrategias: Object.entries(ESTRATEGIAS_ACCIONES).map(([id, nombre]) => ({ id, nombre, defaults: estrategiasNQ.DEFAULTS[id] })),
+        exitModes: estrategiasNQ.EXIT_MODES, zonas: estrategiasNQ.ZONAS,
+    });
+});
+app.post('/api/acciones/backtest', autenticar, async (req, res) => {
+    const activo = getActivo(req.body && req.body.activo);
+    if (!activo) return res.status(400).json({ error: 'Activo desconocido.' });
+    const estrategia = String(req.body.estrategia || '');
+    if (!ESTRATEGIAS_ACCIONES[estrategia]) return res.status(400).json({ error: 'Estrategia desconocida.' });
+    if (backtestsActivos >= MAX_BACKTESTS_SIMULTANEOS) {
+        return res.status(429).json({ error: `Ya hay ${MAX_BACKTESTS_SIMULTANEOS} backtests corriendo; esperá a que terminen y reintentá.` });
+    }
+    backtestsActivos++;
+    try {
+        const dias = Math.min(Math.max(parseInt(req.body.lookbackDays) || 30, 1), 800);
+        const desdeTs = Date.now() - dias * 86400000;
+        // 7 días extra de calentamiento: la EMA 50 de 1h necesita ~50 velas horarias (más fines
+        // de semana sin mercado en la primera parte del histórico).
+        const filas = await servicioActivos.filas1m(activo, desdeTs - 7 * 86400000);
+        if (!filas.length) throw new Error(`Todavía no hay velas de ${activo.nombre} en la BD.`);
+        const r = estrategiasNQ.correrBacktest(estrategia, filas, { ...req.body, desdeTs });
+        if (filas[0][0] > desdeTs) {
+            r.warnings.push(`El histórico de ${activo.nombre} empieza el ${new Date(filas[0][0]).toISOString().slice(0, 10)}: el período pedido (${dias} días) se recortó a lo disponible.`);
+        }
+        r.estrategia = { id: estrategia, nombre: ESTRATEGIAS_ACCIONES[estrategia] };
+        r.activo = { id: activo.id, nombre: activo.nombre };
+        r.velas = { total: filas.length, desde: filas[0][0], hasta: filas[filas.length - 1][0] };
+        res.json(r);
+    } catch (e) {
+        console.error('Error backtest acciones:', e.message);
+        res.status(400).json({ error: e.message });
+    } finally {
+        backtestsActivos--;
+    }
+});
+
 app.get('/api/acciones/activos', autenticar, async (req, res) => {
     try { res.json(await servicioActivos.estado()); }
     catch (e) { res.status(500).json({ error: e.message }); }
@@ -4184,6 +4228,7 @@ app.get('/estrategias', (req, res) => res.sendFile(path.join(__dirname, 'public'
 // /acciones reusa la misma terminal: el front detecta la ruta y entra en "modo acciones"
 // (solo gráfico + indicadores de precio, sin ballenas/OI/auto-trading de BTC).
 app.get('/acciones', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
+app.get('/acciones/backtest', (req, res) => res.sendFile(path.join(__dirname, 'public', 'acciones-backtest.html')));
 
 // index: false evita que express.static sirva index.html automáticamente para "/"
 app.use(express.static(path.join(__dirname, 'public'), { index: false }));
