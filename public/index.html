@@ -313,7 +313,7 @@
 
             <!-- Izquierda: marca y estado -->
             <div style="display:flex; align-items:center; gap:6px;">
-                <h2>Terminal Institucional</h2>
+                <h2 id="titulo-seccion">Terminal Institucional</h2>
                 <div id="status-dot" style="width:9px;height:9px;border-radius:50%;background-color:#ff9800;flex-shrink:0;" title="Estado de conexiones: esperando..."></div>
                 <div id="whale-delta-display" style="font-size:11px; color:#64748b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:200px;"></div>
             </div>
@@ -322,7 +322,7 @@
             <div class="botonera">
 
                 <!-- Estrategia en Vivo -->
-                <div style="display:flex; align-items:center; gap:4px; border-left:2px solid #d1d4dc; margin-left:3px; padding-left:6px;">
+                <div id="grupo-estrategia" style="display:flex; align-items:center; gap:4px; border-left:2px solid #d1d4dc; margin-left:3px; padding-left:6px;">
                     <span style="font-size:10px;color:#94a3b8;text-transform:uppercase;letter-spacing:.5px;white-space:nowrap;">Estrategia</span>
                     <select id="strat-live-sel" style="height:24px;padding:0 4px;border:1px solid #d1d4dc;border-radius:4px;font-size:11px;background:#f8fafc;color:#374151;max-width:110px;cursor:pointer;" title="Estrategia a monitorear en vivo">
                         <option value="">— Elegir —</option>
@@ -340,7 +340,7 @@
                 </div>
 
                 <!-- Notificaciones WhatsApp -->
-                <div style="display:flex; align-items:center; gap:4px; border-left:2px solid #d1d4dc; margin-left:3px; padding-left:6px;">
+                <div id="grupo-wspp" style="display:flex; align-items:center; gap:4px; border-left:2px solid #d1d4dc; margin-left:3px; padding-left:6px;">
                     <span style="font-size:10px;color:#94a3b8;text-transform:uppercase;letter-spacing:.5px;white-space:nowrap;">Notif</span>
                     <span id="wspp-dot" style="width:7px;height:7px;border-radius:50%;background:#94a3b8;flex-shrink:0;" title="WhatsApp notificaciones"></span>
                     <button onclick="abrirConfigWspp()" style="height:22px;padding:0 7px;border:1px solid #d1d4dc;border-radius:4px;font-size:10px;background:#f8fafc;color:#25D366;cursor:pointer;font-weight:bold;" title="Configurar notificaciones WhatsApp">📱 WSPP</button>
@@ -348,7 +348,8 @@
 
                 <!-- Navegación + acciones -->
                 <div style="display:flex; align-items:center; gap:3px; border-left:2px solid #d1d4dc; margin-left:3px; padding-left:5px;">
-                    <a href="/estrategias" class="btn-tiempo" style="text-decoration:none;">Backtest</a>
+                    <a href="/acciones" id="btn-nav-seccion" class="btn-tiempo" style="text-decoration:none;" title="Índices y acciones (BingX)">Acciones</a>
+                    <a href="/estrategias" id="btn-nav-backtest" class="btn-tiempo" style="text-decoration:none;">Backtest</a>
                     <div id="backtest-overlay-bar" style="display:none; align-items:center; gap:3px; border-left:1px solid #d1d4dc; padding-left:5px; margin-left:2px;">
                         <span style="font-size:10px;color:#2962FF;font-weight:bold;" id="backtest-overlay-count"></span>
                         <button onclick="limpiarBacktestOverlays()" title="Quitar operaciones del gráfico" style="height:20px;padding:0 5px;border:1px solid #d1d4dc;border-radius:3px;font-size:10px;background:#f0f2f5;color:#64748b;cursor:pointer;">✕</button>
@@ -378,8 +379,15 @@
         <div class="header-row">
             <div class="botonera">
 
+                <!-- Activo (solo en /acciones): índice/acción de BingX a graficar -->
+                <div id="grupo-activo" style="display:none; align-items:center; gap:4px;">
+                    <span style="font-size:10px;color:#94a3b8;text-transform:uppercase;letter-spacing:.5px;">Activo</span>
+                    <select id="sel-activo" class="input-rango" onchange="cambiarActivo(this.value)" style="width:auto;cursor:pointer;font-weight:bold;" title="Activo (perpetuo USDT de BingX que sigue al índice/acción)"></select>
+                    <span id="activo-cobertura" style="font-size:10px;color:#94a3b8;white-space:nowrap;"></span>
+                </div>
+
                 <!-- Exchange: fuente de TODO (velas, ballenas, OI, delta) -->
-                <div style="display:flex; align-items:center; gap:4px;">
+                <div id="grupo-exchange" style="display:flex; align-items:center; gap:4px;">
                     <span style="font-size:10px;color:#94a3b8;text-transform:uppercase;letter-spacing:.5px;">Exchange</span>
                     <select id="sel-exchange" class="input-rango" onchange="cambiarExchangeGlobal()" style="width:78px;cursor:pointer;font-weight:bold;" title="Exchange: cambia la fuente de velas, ballenas, OI y delta en todo el panel">
                         <option value="binance">Binance</option>
@@ -401,7 +409,7 @@
                 </div>
 
                 <!-- Filtro + visibilidad de ballenas en gráfico -->
-                <div style="display:flex; align-items:center; gap:4px; border-left:2px solid #d1d4dc; margin-left:3px; padding-left:6px;">
+                <div id="grupo-ballenas" style="display:flex; align-items:center; gap:4px; border-left:2px solid #d1d4dc; margin-left:3px; padding-left:6px;">
                     <span style="font-size:10px;color:#94a3b8;text-transform:uppercase;letter-spacing:.5px;white-space:nowrap;">Ballenas &gt;</span>
                     <input type="number" id="filtro-grafico" class="input-rango" value="5" min="1" step="1" title="Mostrar en gráfico ballenas > X BTC">
                     <select id="filtro-mercado" class="input-rango" style="width:78px;cursor:pointer;" title="Mercado de las ballenas: spot, futuros perp o ambos sumados">
@@ -448,7 +456,7 @@
                 <button class="btn-dibujo" onclick="activarDibujo('fibonacciLine')" title="Retroceso Fibonacci">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="5" x2="21" y2="5"></line><line x1="3" y1="9" x2="21" y2="9"></line><line x1="3" y1="14" x2="21" y2="14"></line><line x1="3" y1="19" x2="21" y2="19"></line></svg>
                 </button>
-                <button class="btn-dibujo" onclick="activarDibujo('rangoVolumen')" title="Calcular compras y ventas en rango" style="color:#2962FF;border-color:#2962FF;">
+                <button class="btn-dibujo" id="btn-rango-volumen" onclick="activarDibujo('rangoVolumen')" title="Calcular compras y ventas en rango" style="color:#2962FF;border-color:#2962FF;">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 20V10M12 20V4M18 20v-7"></path><path d="M3 20h18"></path></svg>
                 </button>
                 <button class="btn-dibujo" onclick="activarDibujo('medidorPorcentaje')" title="Medir % y tiempo entre dos puntos">
@@ -458,7 +466,7 @@
                         <polyline points="11,5 19,5 19,13"/>
                     </svg>
                 </button>
-                <button class="btn-dibujo" onclick="activarSnapshot()" title="Snapshot de tramo (2 clics): descarga un JSON con velas, indicadores, ballenas, OI y posicionamiento del tramo para analizarlo" style="color:#9c27b0;border-color:#9c27b0;">
+                <button class="btn-dibujo" id="btn-snapshot" onclick="activarSnapshot()" title="Snapshot de tramo (2 clics): descarga un JSON con velas, indicadores, ballenas, OI y posicionamiento del tramo para analizarlo" style="color:#9c27b0;border-color:#9c27b0;">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
                 </button>
                 <button class="btn-dibujo" onclick="activarDibujo('entradaLong')" title="Entrada Long (3 clics: entrada → TP → SL)" style="color:#26a69a;border-color:#26a69a;">
@@ -580,13 +588,82 @@
         // señales/ejecución de auto-trading (ver cambiarExchangeGlobal más abajo).
         const selectExchange = document.getElementById('sel-exchange');
 
+        // --- MODO ACCIONES (/acciones) ---
+        // Misma terminal, pero graficando un índice/acción que BingX lista como perpetuo USDT
+        // (velas desde /api/klines?activo=..., en vivo por el WS de BingX). Todo lo que es
+        // exclusivo de BTC (ballenas, OI, L/S, delta, niveles, snapshot, estrategias en vivo,
+        // AutoBot, WhatsApp) queda apagado. Con MODO_ACCIONES=false la terminal BTC no cambia.
+        const MODO_ACCIONES = location.pathname.replace(/\/+$/, '') === '/acciones';
+        const IND_SOLO_BTC = new Set(['DELTA', 'DELTASUM', 'DELTA_VOL', 'OI', 'LSR', 'NIVELES']);
+        let activosLista = [];          // [{ id, nombre, simbolo, filas, primera, ultima }]
+        let activoActual = null;        // id, p.ej. 'NASDAQ100'
+        let dibujosPorActivo = {};      // { NASDAQ100: { '1m': [...], ... } }
+        if (MODO_ACCIONES) selectExchange.value = 'bingx';
+
+        function activoInfo() { return activosLista.find(a => a.id === activoActual) || null; }
+
+        function prepararModoAcciones() {
+            const ocultar = id => { const el = document.getElementById(id); if (el) el.style.display = 'none'; };
+            ['grupo-exchange', 'grupo-ballenas', 'grupo-estrategia', 'grupo-wspp', 'whale-delta-display',
+             'btn-panel', 'orderbook-container', 'btn-snapshot', 'btn-rango-volumen', 'btn-nav-backtest',
+             'backtest-overlay-bar'].forEach(ocultar);
+            document.getElementById('grupo-activo').style.display = 'flex';
+            document.getElementById('titulo-seccion').textContent = 'Acciones';
+            const nav = document.getElementById('btn-nav-seccion');
+            nav.href = '/terminal'; nav.textContent = 'Terminal BTC'; nav.title = 'Volver a la terminal BTC/USDT';
+            // Paneles de order flow / OI que la terminal crea por defecto: sin datos para estos activos.
+            chart.removeIndicator('pane_delta', 'VOL_DELTA');
+            chart.removeIndicator('pane_deltasum', 'DELTA_ACUM');
+            chart.removeIndicator('pane_oi', 'OPEN_INTEREST');
+            deltaVisible = false; deltaSumVisible = false; oiVisible = false;
+            chart.resize();
+        }
+
+        async function cargarActivos() {
+            const r = await fetch('/api/acciones/activos', { credentials: 'same-origin' });
+            activosLista = r.ok ? await r.json() : [];
+            const sel = document.getElementById('sel-activo');
+            sel.innerHTML = activosLista.map(a => `<option value="${a.id}">${a.nombre}</option>`).join('');
+            if (!activoInfo()) activoActual = activosLista[0] ? activosLista[0].id : null;
+            sel.value = activoActual;
+            actualizarCoberturaActivo();
+        }
+
+        function actualizarCoberturaActivo() {
+            const a = activoInfo();
+            const el = document.getElementById('activo-cobertura');
+            document.title = a ? `${a.nombre} · Acciones` : 'Acciones';
+            if (!el) return;
+            if (!a) { el.textContent = 'sin activos'; return; }
+            if (!a.filas) { el.textContent = a.sincronizando ? 'descargando histórico…' : 'sin histórico todavía'; el.title = ''; return; }
+            const f = ms => new Date(ms).toISOString().slice(0, 10);
+            el.textContent = `histórico desde ${f(a.primera)}${a.sincronizando ? ' · actualizando…' : ''}`;
+            el.title = `${a.filas.toLocaleString('es-AR')} velas 1m · ${f(a.primera)} → ${f(a.ultima)} · BingX ${a.simbolo}`;
+        }
+
+        function cambiarActivo(id) {
+            if (!activosLista.some(a => a.id === id) || id === activoActual) return;
+            dibujosPorActivo[activoActual] = registroDibujos;
+            ['segment','rayLine','fibonacciLine','cajaCustom','canalParalelo','medidorPorcentaje','entradaLong','entradaShort'].forEach(t => chart.removeOverlay({ name: t }));
+            activoActual = id;
+            registroDibujos = dibujosPorActivo[id] || {};
+            history.replaceState(null, '', `/acciones?activo=${encodeURIComponent(id)}`);
+            actualizarCoberturaActivo();
+            if (twState.visible) twStart();
+            cargarDatos(temporalidadActual);
+            cargarVelas15m();
+            iniciarSocket15m();
+            if (rsiVisible) activarFuentesRSI();
+            if (emaAngVisible) activarFuentesEMAang();
+        }
+
         function aplicarConfigInicial() {
             const fg = cfgGet('filtroGrafico', null);
             if (fg !== null) inputFiltroGrafico.value = fg;
             const mb = cfgGet('mercadoBallenas', null);
             if (mb !== null) selectMercadoBallenas.value = mb;
             const ex = cfgGet('exchangeSeleccionado', null);
-            if (ex !== null) selectExchange.value = ex;
+            if (ex !== null && !MODO_ACCIONES) selectExchange.value = ex;
         }
 
         inputFiltroGrafico.addEventListener('change', function() {
@@ -1497,6 +1574,7 @@
         let nivelesInterval = null;
 
         async function cargarNiveles() {
+            if (MODO_ACCIONES) return; // solo BTC
             try {
                 const q = new URLSearchParams(configNiveles);
                 const r = await fetch(`/api/niveles?${q}`, { credentials: 'same-origin' });
@@ -1667,7 +1745,7 @@
             { id: 'RSI',       label: 'RSI',       config: 'rsi'       },
             { id: 'EMA_ANG',   label: 'EMA∠',      config: 'emaang'    },
             { id: 'NIVELES',   label: 'Niveles Vol', config: 'niveles' },
-        ];
+        ].filter(d => !MODO_ACCIONES || !IND_SOLO_BTC.has(d.id));
 
         function indicadorEsVisible(id) {
             if (id === 'TW_MTF') return twState.visible;
@@ -1904,6 +1982,7 @@
         // (ya cachea klines de cada exchange, ver /api/klines) y WS en vivo directo al exchange
         // elegido (Binance sin cambios; BingX con su framing propio: gzip + subscribe + ping/pong).
         function urlVelasHistoricas(interval, limit) {
+            if (MODO_ACCIONES) return `/api/klines?interval=${interval}&limit=${limit}&activo=${encodeURIComponent(activoActual || '')}`;
             return `/api/klines?interval=${interval}&limit=${limit}&exchange=${selectExchange.value}`;
         }
 
@@ -1916,7 +1995,8 @@
             real.binaryType = 'arraybuffer';
             real.onopen = () => {
                 facade.readyState = 1;
-                real.send(JSON.stringify({ id: 'kline-' + interval, reqType: 'sub', dataType: `BTC-USDT@kline_${interval}` }));
+                const simbolo = MODO_ACCIONES ? (activoInfo() || {}).simbolo : 'BTC-USDT';
+                real.send(JSON.stringify({ id: 'kline-' + interval, reqType: 'sub', dataType: `${simbolo}@kline_${interval}` }));
                 if (facade.onopen) facade.onopen();
             };
             real.onmessage = async (e) => {
@@ -1944,7 +2024,7 @@
         // objeto (onopen/onmessage/onclose/onerror/close/readyState), así el código que ya
         // arma y consume estos sockets no cambia salvo esta línea de creación.
         function crearKlineSocket(interval) {
-            return selectExchange.value === 'bingx'
+            return (MODO_ACCIONES || selectExchange.value === 'bingx')
                 ? crearKlineWSBingX(interval)
                 : new WebSocket(`wss://stream.binance.com:9443/ws/btcusdt@kline_${interval}`);
         }
@@ -2051,7 +2131,7 @@
 
                 // Cargar OI + ratios y mergearlos ANTES del primer applyNewData (sin flash).
                 // Los ratios se mergean aunque el panel esté oculto, así al activarlo ya hay datos.
-                try {
+                if (!MODO_ACCIONES) try {
                     const exVista = selectExchange.value;
                     const [oiResp, lsResp] = await Promise.all([
                         fetch(`/api/open-interest?exchange=${exVista}`),
@@ -2151,6 +2231,7 @@
         let ultimoTiempoBallena = -1;
 
         function pedirHistorialBallenas() {
+            if (MODO_ACCIONES) return; // solo BTC
             // 7 días de tape alcanzan para los marcadores (solo se dibujan sobre velas cargadas)
             // y para el delta 24h; el mercado se filtra server-side según el selector.
             const mercado = selectMercadoBallenas.value;
@@ -2172,6 +2253,7 @@
         }
 
         function dibujarMarcadores() {
+            if (MODO_ACCIONES) return; // solo BTC
             if (!ballenasVisibles) return;
             const limiteBtc = parseFloat(inputFiltroGrafico.value) || 5;
             chart.removeOverlay({ groupId: 'whales' });
@@ -2220,6 +2302,7 @@
 
         // --- OPEN INTEREST EN VIVO (via proxy del servidor, sin CORS) ---
         function actualizarOpenInterestEnVivo() {
+            if (MODO_ACCIONES) return; // solo BTC
             fetch(`/api/oi-live?exchange=${selectExchange.value}`)
                 .then(r => r.json())
                 .then(datos => {
@@ -2236,6 +2319,7 @@
 
         // --- RATIOS DE POSICIONAMIENTO EN VIVO (Binance publica cada 5m; polleamos c/60s) ---
         function actualizarLSREnVivo() {
+            if (MODO_ACCIONES) return; // solo BTC
             fetch('/api/ls-live')
                 .then(r => r.json())
                 .then(d => {
@@ -2271,6 +2355,7 @@
         }
 
         async function cargarHistograma() {
+            if (MODO_ACCIONES) return; // solo BTC
             try {
                 const mercado = selectMercadoBallenas.value;
                 const exchange = selectExchange.value;
@@ -2327,7 +2412,7 @@
         }
 
         // --- FILTRO BD con reversión si el servidor rechaza ---
-        fetch('/api/filtro-bd')
+        if (!MODO_ACCIONES) fetch('/api/filtro-bd')
             .then(res => res.json())
             .then(data => {
                 const el = document.getElementById('filtro-bd');
@@ -2393,6 +2478,7 @@
         // BACKTEST EN GRÁFICO
         // ============================================================
         function cargarBacktestEnGrafico() {
+            if (MODO_ACCIONES) return; // solo BTC
             try {
                 const raw = localStorage.getItem('backtestTrades');
                 if (!raw) return;
@@ -2431,6 +2517,7 @@
         let _ultimaEntradaAutobotId = -1;
 
         async function cargarEntradasAutobot() {
+            if (MODO_ACCIONES) return; // solo BTC
             // No mostrar entradas del autobot mientras el backtest esté activo en el gráfico
             if (localStorage.getItem('backtestTrades')) return;
             try {
@@ -2531,9 +2618,16 @@
                 deltaSumPeriod: parseInt(document.getElementById('input-deltasum').value),
                 dibujos:        registroDibujos
             };
+            // /acciones guarda su propio layout (no pisa el de BTC) y los dibujos por activo.
+            if (MODO_ACCIONES) {
+                dibujosPorActivo[activoActual] = registroDibujos;
+                config.activo = activoActual;
+                config.dibujosPorActivo = dibujosPorActivo;
+                delete config.dibujos;
+            }
 
             try {
-                await guardarConfigServidor('userConfig', config);
+                await guardarConfigServidor(MODO_ACCIONES ? 'userConfigAcciones' : 'userConfig', config);
                 btn.textContent = '✓ Guardado';
                 btn.style.background = '#26a69a';
                 btn.style.color = 'white';
@@ -2955,7 +3049,20 @@
             await verificarSesion();
             await cargarConfigServidor();
 
-            const cfg = cfgGet('userConfig', null);
+            const cfg = cfgGet(MODO_ACCIONES ? 'userConfigAcciones' : 'userConfig', null);
+            if (MODO_ACCIONES) {
+                prepararModoAcciones();
+                // Prioridad: ?activo= de la URL → último activo guardado → el primero de la lista.
+                activoActual = (new URLSearchParams(location.search).get('activo') || (cfg && cfg.activo) || '').toUpperCase() || null;
+                await cargarActivos();
+                if (cfg && cfg.dibujosPorActivo) dibujosPorActivo = cfg.dibujosPorActivo;
+                setInterval(async () => {
+                    try {
+                        const r = await fetch('/api/acciones/activos', { credentials: 'same-origin' });
+                        if (r.ok) { activosLista = await r.json(); actualizarCoberturaActivo(); }
+                    } catch (_) {}
+                }, 60000);
+            }
             twState.config = TWPivots.normalize(cfgGet('configTW', cfg && cfg.configTW || {}));
             twState.visible = !!(cfg && cfg.twVisible);
 
@@ -2963,7 +3070,7 @@
                 // Filtros
                 if (cfg.filtroGrafico   != null) inputFiltroGrafico.value = cfg.filtroGrafico;
                 if (cfg.mercadoBallenas != null) selectMercadoBallenas.value = cfg.mercadoBallenas;
-                if (cfg.exchangeSeleccionado != null) selectExchange.value = cfg.exchangeSeleccionado;
+                if (cfg.exchangeSeleccionado != null && !MODO_ACCIONES) selectExchange.value = cfg.exchangeSeleccionado;
                 if (cfg.histoHoras    != null) { histoHoras = cfg.histoHoras; document.querySelectorAll('[data-h]').forEach(b => b.classList.toggle('btn-activo', parseInt(b.dataset.h) === histoHoras)); }
                 if (cfg.histoBucket   != null) { histoBucket = cfg.histoBucket; document.querySelectorAll('[data-b]').forEach(b => b.classList.toggle('btn-activo', parseInt(b.dataset.b) === histoBucket)); }
 
@@ -2979,8 +3086,10 @@
                 // VWAP reset
                 if (cfg.vwapReset) vwapPeriod = parseInt(cfg.vwapReset);
 
-                // Panel lateral
-                if (cfg.panelVisible === false) {
+                // Panel lateral (en /acciones no hay panel: ballenas es solo BTC)
+                if (MODO_ACCIONES) {
+                    // nada
+                } else if (cfg.panelVisible === false) {
                     document.getElementById('orderbook-container').style.display = 'none';
                     document.getElementById('btn-panel').classList.remove('btn-activo');
                 } else {
@@ -3060,7 +3169,8 @@
                 }
 
                 // Dibujos: se pre-cargan en el registro; restaurarDibujos los pintará al cargar velas
-                if (cfg.dibujos) registroDibujos = cfg.dibujos;
+                if (MODO_ACCIONES) registroDibujos = dibujosPorActivo[activoActual] || {};
+                else if (cfg.dibujos) registroDibujos = cfg.dibujos;
 
                 if (cfg.vwapReset) vwapPeriod = parseInt(cfg.vwapReset);
                 renderChips();
@@ -3082,6 +3192,13 @@
             }
 
             if (twState.visible) twStart();
+
+            if (MODO_ACCIONES) {
+                // Sin estrategias en vivo / AutoBot / WhatsApp: son de BTC.
+                await cargarVelas15m();
+                iniciarSocket15m();
+                return;
+            }
 
             // Estrategias guardadas para el live
             await cargarEstrategiasLive();

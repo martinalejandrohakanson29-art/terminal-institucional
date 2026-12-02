@@ -67,11 +67,12 @@ async function twRefresh(generation) {
     twState.controller = controller;
     const timeout = setTimeout(() => controller.abort(), 30000);
     try {
-        const c = twState.config, now = Date.now(), exchange = selectExchange.value;
+        const c = twState.config, now = Date.now();
         const frames = [...new Set([c.pivotTimeframe, c.patternTimeframe])];
         const results = await Promise.all(frames.map(async tf => {
             const full = !twState.rows[tf] || now - twState.lastFetch > TWPivots.TF[tf] * 5;
-            const response = await fetch(`/api/klines?interval=${tf}&limit=${full ? 10000 : 10}&exchange=${encodeURIComponent(exchange)}`, { signal: controller.signal });
+            // urlVelasHistoricas (index.html) resuelve la fuente: exchange en la terminal BTC, activo en /acciones.
+            const response = await fetch(urlVelasHistoricas(tf, full ? 10000 : 10), { signal: controller.signal });
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const rows = await response.json();
             if (!Array.isArray(rows) || !rows.length) throw new Error('Sin velas disponibles');

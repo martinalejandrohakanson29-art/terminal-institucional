@@ -8,6 +8,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const cookieParser = require('cookie-parser');
 const { getExchange } = require('./lib/exchanges');
+const { getActivo, crearServicioActivos } = require('./lib/activos');
 
 // ── Selector de exchange activo (lecturas + ejecución) ──────────────────
 // Controla qué exchange alimenta el auto-trading real (ejecución de órdenes, nunca mezclado
@@ -430,6 +431,10 @@ async function inicializarBaseDeDatos() {
     }
 }
 inicializarBaseDeDatos();
+
+// ── Activos tradicionales (sección /acciones): velas 1m de BingX, ingesta propia ──
+const servicioActivos = crearServicioActivos(pool);
+servicioActivos.iniciar();
 
 // --- RECOLECTOR DE OPEN INTEREST (uno por cada exchange en ingesta) ---
 async function guardarOpenInterest(ex) {
@@ -3910,6 +3915,13 @@ const INTERVALOS_CHART = { '1m': 60000, '5m': 300000, '15m': 900000, '1h': 36000
 app.get('/api/klines', autenticar, async (req, res) => {
     const interval = INTERVALOS_CHART[req.query.interval] ? req.query.interval : '1m';
     const limit = Math.min(Math.max(parseInt(req.query.limit) || 1000, 1), 10000);
+    // ?activo=NASDAQ100 → velas de un activo de /acciones (tabla propia), no de BTC.
+    if (req.query.activo !== undefined) {
+        const activo = getActivo(req.query.activo);
+        if (!activo) return res.status(400).json({ error: `Activo desconocido: ${req.query.activo}` });
+        try { return res.json(await servicioActivos.klines(activo, interval, limit)); }
+        catch (e) { return res.status(500).json({ error: `No se pudieron leer velas de ${activo.id}: ${e.message}` }); }
+    }
     const exVista = exchangeConsultado(req);
     try {
         const bucketMs = INTERVALOS_CHART[interval];
@@ -3924,6 +3936,11 @@ app.get('/api/klines', autenticar, async (req, res) => {
     } catch (e) {
         res.status(500).json({ error: `No se pudieron leer velas de ${exVista.name}: ${e.message}` });
     }
+});
+
+app.get('/api/acciones/activos', autenticar, async (req, res) => {
+    try { res.json(await servicioActivos.estado()); }
+    catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 app.get('/api/klines/estado', autenticar, async (req, res) => {
@@ -4163,6 +4180,9 @@ app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'public', 'login.ht
 app.get('/terminal', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 app.get('/admin', (req, res) => res.sendFile(path.join(__dirname, 'public', 'admin.html')));
 app.get('/estrategias', (req, res) => res.sendFile(path.join(__dirname, 'public', 'estrategias.html')));
+// /acciones reusa la misma terminal: el front detecta la ruta y entra en "modo acciones"
+// (solo gráfico + indicadores de precio, sin ballenas/OI/auto-trading de BTC).
+app.get('/acciones', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
 // index: false evita que express.static sirva index.html automáticamente para "/"
 app.use(express.static(path.join(__dirname, 'public'), { index: false }));
