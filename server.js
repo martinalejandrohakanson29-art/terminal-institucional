@@ -48,7 +48,9 @@ const exchangesIngesta = EXCHANGES_INGESTA.map(getExchange);
 console.log(`📥 Exchanges en ingesta: ${exchangesIngesta.map(e => e.name).join(', ')}`);
 
 const app = express();
-app.use(express.json());
+// La importación de CSV de TradingView manda el archivo entero: límite más alto solo ahí.
+const jsonNormal = express.json(), jsonGrande = express.json({ limit: '10mb' });
+app.use((req, res, next) => (req.method === 'POST' && req.path === '/api/acciones/fondeo/importados' ? jsonGrande : jsonNormal)(req, res, next));
 app.use(cookieParser());
 
 const JWT_SECRET = process.env.JWT_SECRET || 'cambiar_este_secreto_en_produccion';
@@ -3996,25 +3998,102 @@ app.post('/api/acciones/backtest', autenticar, async (req, res) => {
 // backtest (comisión %, slippage %, funding) se anulan: los de futuros van en "tamano".
 const fondeoSim = require('./lib/fondeo-sim');
 app.get('/api/acciones/fondeo/defaults', autenticar, (req, res) => {
-    res.json({ reglas: fondeoSim.REGLAS_DEFAULT, tamano: fondeoSim.TAMANO_DEFAULT, montecarlo: fondeoSim.MC_DEFAULT });
+    res.json({ reglas: fondeoSim.REGLAS_DEFAULT, tamano: fondeoSim.TAMANO_DEFAULT, montecarlo: fondeoSim.MC_DEFAULT, combinacion: fondeoSim.COMB_DEFAULT, zonas: importarTV.ZONAS });
 });
+// Una fuente de trades: backtest de una estrategia NQ sobre velas de BingX, o CSV de TradingView
+// importado. Devuelve los trades en el formato del backtest (con baseQty por trade).
+async function cargarFuenteFondeo(f, body, cierreForzado) {
+    if (f.tipo === 'csv') {
+        await asegurarTablaImportados();
+        const r = await pool.query('SELECT nombre, trades, resumen FROM fondeo_importados WHERE id = $1', [parseInt(f.id, 10) || 0]);
+        if (!r.rows.length) { const e = new Error(`No existe el CSV importado "${f.nombre || f.id}"`); e.status = 404; throw e; }
+        const x = r.rows[0];
+        return { nombre: x.nombre, tipo: 'csv', trades: x.trades, rango: { desde: x.resumen.desde, hasta: x.resumen.hasta }, warnings: [] };
+    }
+    const bt = await backtestAcciones({ activo: body.activo, estrategia: f.estrategia, params: f.params || {}, lookbackDays: body.lookbackDays,
+        commission: 0, slippagePerc: 0, fundingPerc: 0, initialCapital: 100000, posicionTipo: 'monto_fijo', posicionValor: 1000, cierreForzado });
+    const baseQty = bt.estrategia.id === 'nq_ema' ? (bt.params.baseQty || 1) : 1;
+    const dias = Math.min(Math.max(parseInt(body.lookbackDays) || 30, 1), 800);
+    return {
+        nombre: f.nombre || bt.estrategia.nombre, tipo: 'backtest', trades: bt.trades.map(t => ({ ...t, baseQty })),
+        rango: { desde: Math.max(Date.now() - dias * 86400000, bt.velas.desde), hasta: bt.velas.hasta },
+        warnings: bt.warnings, estrategia: bt.estrategia, activo: bt.activo, velas: bt.velas,
+    };
+}
 app.post('/api/acciones/fondeo', autenticar, async (req, res) => {
     const body = req.body || {};
     try {
-        const bt = await backtestAcciones({ ...body, commission: 0, slippagePerc: 0, fundingPerc: 0, initialCapital: 100000, posicionTipo: 'monto_fijo', posicionValor: 1000,
-            cierreForzado: !!(body.reglas && body.reglas.cierreForzado) });
-        const baseQty = bt.estrategia.id === 'nq_ema' ? (bt.params.baseQty || 1) : 1;
-        const dias = Math.min(Math.max(parseInt(body.lookbackDays) || 30, 1), 800);
-        const rango = { desde: Math.max(Date.now() - dias * 86400000, bt.velas.desde), hasta: bt.velas.hasta };
-        const sim = fondeoSim.simular(bt.trades, { reglas: body.reglas, tamano: body.tamano, montecarlo: body.montecarlo || null, rango }, baseQty);
+        // Compatibilidad: una sola estrategia del backtest sin lista de fuentes.
+        const pedidas = Array.isArray(body.fuentes) && body.fuentes.length ? body.fuentes.slice(0, 8)
+            : [{ tipo: 'backtest', estrategia: body.estrategia, params: body.params, nombre: body.nombre }];
+        const cierreForzado = !!(body.reglas && body.reglas.cierreForzado);
+        const fuentes = [];
+        for (const f of pedidas) fuentes.push(await cargarFuenteFondeo(f, body, cierreForzado));
+        const R = fondeoSim.normalizarReglas(body.reglas);
+        const comb = fondeoSim.combinarFuentes(fuentes, body.combinacion || {}, R.corteDia);
+        const sim = fondeoSim.simular(comb.trades, { reglas: body.reglas, tamano: body.tamano, montecarlo: body.montecarlo || null, rango: comb.rango, porFuente: comb.porFuente }, 1);
+        const bt0 = fuentes.find(f => f.tipo === 'backtest');
+        const warnings = fuentes.flatMap(f => f.warnings.map(w => fuentes.length > 1 ? `${f.nombre}: ${w}` : w));
+        if (cierreForzado && fuentes.some(f => f.tipo === 'csv')) warnings.push('El cierre forzado de CME solo se aplica a las estrategias del backtest: los CSV de TradingView se simulan tal como se exportaron.');
         res.json({
-            ...sim, warnings: bt.warnings, estrategia: bt.estrategia, activo: bt.activo, velas: bt.velas,
-            backtest: { totalTrades: bt.stats.totalTrades, winRate: bt.stats.winRate, profitFactor: bt.stats.profitFactor, maxWinStreak: bt.stats.maxWinStreak, maxLossStreak: bt.stats.maxLossStreak },
+            ...sim, warnings, combinacion: { ...comb.opciones, rango: comb.rango },
+            estrategia: { nombre: fuentes.length > 1 ? `${fuentes.length} fuentes combinadas` : fuentes[0].tipo === 'csv' ? 'CSV de TradingView' : fuentes[0].estrategia.nombre }, activo: bt0 ? bt0.activo : null, velas: bt0 ? bt0.velas : null,
         });
     } catch (e) {
         if (!e.status) console.error('Error simulación fondeo:', e.message);
         res.status(e.status || 400).json({ error: e.message });
     }
+});
+
+// CSV de TradingView importados ("Lista de operaciones"), guardados ya convertidos a trades.
+const importarTV = require('./lib/importar-tv');
+let tablaImportadosLista = null;
+function asegurarTablaImportados() {
+    if (!tablaImportadosLista) {
+        tablaImportadosLista = pool.query(`
+            CREATE TABLE IF NOT EXISTS fondeo_importados (
+                id SERIAL PRIMARY KEY,
+                usuario_id INTEGER REFERENCES usuarios(id) ON DELETE CASCADE,
+                nombre VARCHAR(100) NOT NULL,
+                trades JSONB NOT NULL,
+                resumen JSONB NOT NULL,
+                actualizado_en TIMESTAMP DEFAULT NOW(),
+                UNIQUE(usuario_id, nombre)
+            )`).catch(e => { tablaImportadosLista = null; throw e; });
+    }
+    return tablaImportadosLista;
+}
+app.get('/api/acciones/fondeo/importados', autenticar, async (req, res) => {
+    try {
+        await asegurarTablaImportados();
+        const r = await pool.query(
+            `SELECT f.id, f.nombre, f.resumen, f.actualizado_en, u.username AS propietario, (f.usuario_id = $1) AS es_propia
+             FROM fondeo_importados f JOIN usuarios u ON u.id = f.usuario_id
+             ORDER BY es_propia DESC, u.username ASC, f.nombre ASC`, [req.usuario.id]);
+        res.json(r.rows);
+    } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/acciones/fondeo/importados', autenticar, async (req, res) => {
+    const { nombre, zona, csv } = req.body || {};
+    if (!nombre || !String(nombre).trim()) return res.status(400).json({ error: 'Nombre requerido' });
+    try {
+        const { trades, resumen } = importarTV.parsearCsvTV(csv, { zona: zona || undefined });
+        await asegurarTablaImportados();
+        const r = await pool.query(
+            `INSERT INTO fondeo_importados (usuario_id, nombre, trades, resumen, actualizado_en) VALUES ($1, $2, $3, $4, NOW())
+             ON CONFLICT (usuario_id, nombre) DO UPDATE SET trades = EXCLUDED.trades, resumen = EXCLUDED.resumen, actualizado_en = NOW()
+             RETURNING id`,
+            [req.usuario.id, String(nombre).trim().slice(0, 100), JSON.stringify(trades), resumen]);
+        res.json({ ok: true, id: r.rows[0].id, resumen });
+    } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.delete('/api/acciones/fondeo/importados/:id', autenticar, async (req, res) => {
+    try {
+        await asegurarTablaImportados();
+        const r = await pool.query('DELETE FROM fondeo_importados WHERE usuario_id = $1 AND id = $2', [req.usuario.id, parseInt(req.params.id, 10) || 0]);
+        if (r.rowCount === 0) return res.status(404).json({ error: 'No encontrado' });
+        res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 // Juegos de reglas guardados con nombre (propios editables; los de otros, solo lectura).

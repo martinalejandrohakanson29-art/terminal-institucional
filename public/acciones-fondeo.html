@@ -104,6 +104,13 @@
         tr.quemo td { background: rgba(255,77,94,.09); }
         tr.paso td { background: rgba(35,224,127,.07); }
         tr.omitido td { color: var(--mute); text-decoration: line-through; }
+        .lista-fuentes { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+        .lista-fuentes .fu { display: flex; align-items: center; gap: 5px; background: var(--card); border: 1px solid var(--borde); border-radius: 6px; padding: 4px 6px; font-size: 11.5px; }
+        .lista-fuentes .fu .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .lista-fuentes .fu .pr { color: var(--mute); font-family: var(--mono); font-size: 10.5px; }
+        .lista-fuentes .fu button { background: none; border: none; color: var(--sub); cursor: pointer; padding: 0 3px; font-size: 12px; }
+        .lista-fuentes .fu button:hover { color: var(--txt); }
+        .lista-fuentes .vacia { color: var(--mute); font-size: 11px; }
         .badge { display: inline-block; padding: 1px 6px; border-radius: 3px; font-size: 10px; font-weight: 700; }
         .b-long { background: rgba(35,224,127,.12); color: var(--verde); } .b-short { background: rgba(255,77,94,.12); color: var(--rojo); }
 
@@ -137,11 +144,35 @@
 <div id="main">
     <div id="form-panel">
         <div class="form-section">
-            <h3>Estrategia del backtest</h3>
-            <select id="sel-fuente" class="strat-select" style="width:100%;margin-bottom:6px;"></select>
-            <div class="form-row"><label for="g-dias">Días de historial</label><input id="g-dias" class="form-input" type="number" min="1" max="800" value="365"></div>
+            <h3>Fuentes de trades</h3>
+            <div style="display:flex;gap:5px;margin-bottom:6px;">
+                <select id="sel-fuente" class="strat-select"></select>
+                <button class="btn btn-sm btn-azul" onclick="agregarFuente()" title="Agregar a la combinación">＋</button>
+                <button class="btn btn-sm btn-rojo" id="btn-borrar-csv" onclick="borrarCsv()" title="Borrar el CSV importado" style="display:none;">✕</button>
+            </div>
+            <div id="lista-fuentes" class="lista-fuentes"></div>
+            <div class="form-row"><label for="g-dias">Días de historial (backtest)</label><input id="g-dias" class="form-input" type="number" min="1" max="800" value="365"></div>
             <div class="nota" id="nota-fuente"></div>
         </div>
+
+        <details class="grupo"><summary>Importar CSV de TradingView</summary>
+            <input type="file" id="csv-archivo" accept=".csv,text/csv" style="width:100%;font-size:11px;margin-bottom:6px;" onchange="onArchivoCsv()">
+            <div class="form-row"><label for="csv-nombre">Nombre</label><input id="csv-nombre" type="text" class="strat-name-input" maxlength="100" placeholder="ej. Continuación 7-9"></div>
+            <div class="form-row"><label for="csv-zona">Zona horaria del gráfico</label><select id="csv-zona" class="form-select"><option value="America/Argentina/Buenos_Aires">Buenos Aires</option><option value="America/New_York">Nueva York</option><option value="Etc/UTC">UTC</option></select></div>
+            <button class="btn btn-sm btn-azul" style="width:100%;" onclick="importarCsv()">Importar</button>
+            <div id="csv-msg" class="strat-msg"></div>
+            <div class="nota">En TradingView: Probador de estrategias → Lista de operaciones → exportar. Las ADD se agrupan con su entrada base; el P&amp;L se recalcula desde los precios con los contratos y costos de abajo.</div>
+        </details>
+
+        <details class="grupo" open><summary>Combinación</summary>
+            <div class="form-row"><label for="cb-maxAbiertas">Máx. posiciones abiertas a la vez (0 = sin límite)</label><input id="cb-maxAbiertas" class="form-input" type="number" min="0" value="1"></div>
+            <div class="form-row"><label for="cb-maxTradesDia">Máx. trades por día, total (0 = sin límite)</label><input id="cb-maxTradesDia" class="form-input" type="number" min="0" value="0"></div>
+            <div class="form-row"><label for="cb-maxTradesDiaFuente">Máx. trades por día por fuente (0 = sin límite)</label><input id="cb-maxTradesDiaFuente" class="form-input" type="number" min="0" value="0"></div>
+            <div class="form-row"><label for="cb-periodoComun">Solo el período que comparten todas</label><input id="cb-periodoComun" type="checkbox" class="form-check" checked></div>
+            <div class="form-row"><label for="cb-desde">Desde</label><input id="cb-desde" class="form-input" type="date" style="width:130px;"></div>
+            <div class="form-row"><label for="cb-hasta">Hasta</label><input id="cb-hasta" class="form-input" type="date" style="width:130px;"></div>
+            <div class="nota">Las posiciones se recorren por hora de entrada; si una viola un límite se omite (si ya hay otra abierta, se ignora la señal). Cuando dos entran en el mismo minuto gana la de arriba en la lista. El límite de pérdida diaria de las reglas se aplica a todas juntas.</div>
+        </details>
 
         <div class="form-section">
             <h3>Reglas guardadas</h3>
@@ -350,36 +381,107 @@ async function eliminarReglas() {
     } catch (err) { msgReglas('Error: ' + err.message, 'err'); }
 }
 
-// ── Estrategia de origen ─────────────────────────────────────────────
+// ── Fuentes de trades ────────────────────────────────────────────────
+// Lista ordenada por prioridad. Cada fuente: { tipo: 'backtest', nombre, estrategia, params }
+// o { tipo: 'csv', id, nombre }. Sin fuentes en la lista se simula la seleccionada.
+let importados = [], fuentes = [];
 function backtestLocal() { try { return JSON.parse(localStorage.getItem('accionesBacktestForm') || 'null'); } catch (_) { return null; } }
 const nomEst = id => id === 'nq_ema' ? 'EMA + DI + Pivot' : id === 'nq_sweep' ? 'Sweep Reversal' : id;
-async function cargarFuentes() {
-    try {
-        const r = await fetch('/api/acciones/estrategias-guardadas', { credentials: 'same-origin' });
-        estrategiasGuardadas = r.ok ? await r.json() : [];
-    } catch (_) { estrategiasGuardadas = []; }
+async function cargarFuentes(seleccionar) {
+    const [e, i] = await Promise.all([
+        fetch('/api/acciones/estrategias-guardadas', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : []).catch(() => []),
+        fetch('/api/acciones/fondeo/importados', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : []).catch(() => []),
+    ]);
+    estrategiasGuardadas = e; importados = i;
     const loc = backtestLocal();
     let html = loc && loc.estrategia ? `<option value="local">Última configuración del backtest · ${nomEst(loc.estrategia)}</option>` : '';
     const propias = estrategiasGuardadas.map((e, i) => [e, i]).filter(([e]) => e.es_propia);
     const ajenas = estrategiasGuardadas.map((e, i) => [e, i]).filter(([e]) => !e.es_propia);
     if (propias.length) html += '<optgroup label="Tus estrategias">' + propias.map(([e, i]) => `<option value="${i}">${escHtml(e.nombre)} · ${nomEst(e.params.estrategia)}</option>`).join('') + '</optgroup>';
     if (ajenas.length) html += '<optgroup label="De otros usuarios">' + ajenas.map(([e, i]) => `<option value="${i}">${escHtml(e.nombre)} · ${escHtml(e.propietario)}</option>`).join('') + '</optgroup>';
+    if (importados.length) html += '<optgroup label="CSV de TradingView">' + importados.map(x => `<option value="csv:${x.id}">📄 ${escHtml(x.nombre)}${x.es_propia ? '' : ' · ' + escHtml(x.propietario)} (${x.resumen.posiciones} trades)</option>`).join('') + '</optgroup>';
     if (catalogo) html += '<optgroup label="Como el código (defaults)">' + catalogo.estrategias.map(e => `<option value="def:${e.id}">${escHtml(e.nombre)}</option>`).join('') + '</optgroup>';
     $('sel-fuente').innerHTML = html;
+    if (seleccionar) $('sel-fuente').value = seleccionar;
 }
 function fuenteSeleccionada() {
     const v = $('sel-fuente').value;
-    if (v === 'local') { const f = backtestLocal(); return f && { nombre: f.guardada || `Backtest · ${nomEst(f.estrategia)}`, form: f }; }
-    if (v && v.startsWith('def:')) { const id = v.slice(4); return { nombre: `${nomEst(id)} (defaults)`, form: { estrategia: id, valores: {}, general: {} } }; }
+    if (v === 'local') { const f = backtestLocal(); return f && { tipo: 'backtest', nombre: f.guardada || `Backtest · ${nomEst(f.estrategia)}`, estrategia: f.estrategia, params: f.valores || {}, dias: f.general && f.general['g-dias'] }; }
+    if (v && v.startsWith('def:')) { const id = v.slice(4); return { tipo: 'backtest', nombre: `${nomEst(id)} (defaults)`, estrategia: id, params: {} }; }
+    if (v && v.startsWith('csv:')) { const x = importados.find(i => String(i.id) === v.slice(4)); return x && { tipo: 'csv', id: x.id, nombre: x.nombre, resumen: x.resumen }; }
     const e = estrategiasGuardadas[parseInt(v, 10)];
-    return e && { nombre: e.nombre, form: e.params };
+    return e && { tipo: 'backtest', nombre: e.nombre, estrategia: e.params.estrategia, params: e.params.valores || {}, dias: e.params.general && e.params.general['g-dias'] };
 }
+const fDiaTs = ts => fTs(ts).slice(0, 10).split('-').reverse().join('/');
 function onFuente() {
     const f = fuenteSeleccionada();
+    const x = f && f.tipo === 'csv' && importados.find(i => i.id === f.id);
+    $('btn-borrar-csv').style.display = x && x.es_propia ? '' : 'none';
     if (!f) return;
-    const dias = f.form.general && f.form.general['g-dias'];
-    if (dias) $('g-dias').value = dias;
-    $('nota-fuente').innerHTML = `Usa los parámetros de entrada/salida de la estrategia; capital, tamaño y comisiones del backtest se reemplazan por contratos de futuros (abajo).`;
+    if (f.dias && !fuentes.length) $('g-dias').value = f.dias;
+    $('nota-fuente').innerHTML = f.tipo === 'csv'
+        ? `CSV de TradingView: ${f.resumen.posiciones} posiciones (${f.resumen.agregados} agregados) del ${fDiaTs(f.resumen.desde)} al ${fDiaTs(f.resumen.hasta)}. Usa todo el archivo (recortá con Desde/Hasta).`
+        : `Usa los parámetros de entrada/salida de la estrategia sobre velas de BingX; capital, tamaño y comisiones del backtest se reemplazan por contratos de futuros (abajo).`;
+}
+function agregarFuente() {
+    const f = fuenteSeleccionada();
+    if (!f) return;
+    if (fuentes.length >= 8) return alert('Máximo 8 fuentes.');
+    if (fuentes.some(x => x.tipo === f.tipo && x.nombre === f.nombre && (x.id || 0) === (f.id || 0))) return;
+    delete f.resumen; delete f.dias;
+    fuentes.push(f); renderFuentes(); guardarLocal();
+}
+function moverFuente(i, d) { const j = i + d; if (j < 0 || j >= fuentes.length) return; [fuentes[i], fuentes[j]] = [fuentes[j], fuentes[i]]; renderFuentes(); guardarLocal(); }
+function quitarFuente(i) { fuentes.splice(i, 1); renderFuentes(); guardarLocal(); }
+function renderFuentes() {
+    $('lista-fuentes').innerHTML = fuentes.length ? fuentes.map((f, i) => `<div class="fu"><span class="pr">${i + 1}</span><span class="nm" title="${escHtml(f.nombre)}">${f.tipo === 'csv' ? '📄 ' : '⚙️ '}${escHtml(f.nombre)}</span>
+        <button onclick="moverFuente(${i},-1)" title="Más prioridad">▲</button><button onclick="moverFuente(${i},1)" title="Menos prioridad">▼</button><button onclick="quitarFuente(${i})" title="Quitar">✕</button></div>`).join('')
+        : '<div class="vacia">Sin lista: se simula la fuente elegida arriba. Con ＋ armás una combinación (el orden es la prioridad).</div>';
+}
+function fuentesASimular() { if (fuentes.length) return fuentes; const f = fuenteSeleccionada(); if (f) { delete f.resumen; delete f.dias; } return f ? [f] : []; }
+
+// ── Importar CSV ─────────────────────────────────────────────────────
+function msgCsv(t, tipo) { const el = $('csv-msg'); el.textContent = t; el.className = 'strat-msg ' + tipo; }
+function onArchivoCsv() {
+    const a = $('csv-archivo').files[0];
+    if (a && !$('csv-nombre').value.trim()) $('csv-nombre').value = a.name.replace(/\.csv$/i, '').replace(/_CME_MINI.*$/, '').replace(/_/g, ' ').slice(0, 100);
+}
+async function importarCsv() {
+    const a = $('csv-archivo').files[0], nombre = $('csv-nombre').value.trim();
+    if (!a) return msgCsv('Elegí un archivo CSV', 'err');
+    if (!nombre) return msgCsv('Poné un nombre', 'err');
+    if (importados.some(x => x.es_propia && x.nombre === nombre) && !confirm(`Ya tenés un CSV "${nombre}". ¿Reemplazarlo?`)) return;
+    try {
+        msgCsv('Importando…', 'ok');
+        const csv = await a.text();
+        const r = await fetch('/api/acciones/fondeo/importados', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ nombre, zona: $('csv-zona').value, csv }) });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+        await cargarFuentes(`csv:${d.id}`);
+        onFuente();
+        msgCsv(`"${nombre}": ${d.resumen.posiciones} posiciones del ${fDiaTs(d.resumen.desde)} al ${fDiaTs(d.resumen.hasta)}${d.resumen.avisos.length ? ' · ' + d.resumen.avisos.join(' ') : ''}`, 'ok');
+        $('csv-archivo').value = ''; $('csv-nombre').value = '';
+    } catch (e) { msgCsv('Error: ' + e.message, 'err'); }
+}
+async function borrarCsv() {
+    const f = fuenteSeleccionada();
+    if (!f || f.tipo !== 'csv' || !confirm(`¿Borrar el CSV importado "${f.nombre}"?`)) return;
+    const r = await fetch(`/api/acciones/fondeo/importados/${f.id}`, { method: 'DELETE', credentials: 'same-origin' });
+    if (!r.ok) return alert('No se pudo borrar');
+    fuentes = fuentes.filter(x => !(x.tipo === 'csv' && x.id === f.id)); renderFuentes();
+    await cargarFuentes(); onFuente(); guardarLocal();
+}
+
+// ── Combinación ──────────────────────────────────────────────────────
+const CAMPOS_COMB = ['maxAbiertas', 'maxTradesDia', 'maxTradesDiaFuente', 'periodoComun', 'desde', 'hasta'];
+function leerComb() {
+    const c = {};
+    for (const k of CAMPOS_COMB) { const el = $('cb-' + k); c[k] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value) : el.value; }
+    return c;
+}
+function aplicarComb(c) {
+    if (!c) return;
+    for (const k of CAMPOS_COMB) { const el = $('cb-' + k); if (c[k] === undefined) continue; if (el.type === 'checkbox') el.checked = !!c[k]; else el.value = c[k]; }
 }
 
 // ── Persistencia local del formulario ────────────────────────────────
@@ -395,17 +497,18 @@ function aplicarMC(m) {
     for (const [k, id] of Object.entries(CAMPOS_MC)) if (m[k] != null) $(id).value = m[k];
 }
 function guardarLocal() {
-    try { localStorage.setItem('accionesFondeoForm', JSON.stringify({ ...leerReglas(), mc: leerMC(), fuente: $('sel-fuente').value, dias: $('g-dias').value, nombreReglas: $('reglas-nombre').value })); } catch (_) {}
+    try { localStorage.setItem('accionesFondeoForm', JSON.stringify({ ...leerReglas(), mc: leerMC(), comb: leerComb(), fuentes, fuente: $('sel-fuente').value, dias: $('g-dias').value, nombreReglas: $('reglas-nombre').value })); } catch (_) {}
 }
 
 // ── Simulación ───────────────────────────────────────────────────────
 async function simular() {
-    const f = fuenteSeleccionada();
-    if (!f) return alert('Elegí una estrategia del backtest.');
+    const lista = fuentesASimular();
+    if (!lista.length) return alert('Elegí una fuente de trades.');
     const { reglas, tamano } = leerReglas();
     guardarLocal();
     const mc = leerMC();
-    const body = { activo: ACTIVO, estrategia: f.form.estrategia, params: f.form.valores || {}, lookbackDays: Number($('g-dias').value), reglas, tamano, montecarlo: mc.on ? mc : null };
+    const body = { activo: ACTIVO, fuentes: lista, lookbackDays: Number($('g-dias').value), reglas, tamano, combinacion: leerComb(), montecarlo: mc.on ? mc : null };
+    const f = { nombre: lista.map(x => x.nombre).join(' + ') };
     const btn = $('btn-run');
     btn.disabled = true; btn.textContent = '⏳ Corriendo backtest y simulación…';
     $('results').innerHTML = '<div class="loading-msg">Corriendo el backtest sobre velas de 1 minuto y pasando los trades por las reglas…</div>';
@@ -463,7 +566,7 @@ function tarjetaCuenta(c, idx) {
 }
 
 function render() {
-    const { kpis: k, cuentas, reglas: R, arranques, resumenTrades: rt, warnings, backtest } = ultimo;
+    const { kpis: k, cuentas, reglas: R, arranques, resumenTrades: rt, warnings } = ultimo;
     $('btn-excel').disabled = false;
     const avisos = [...(warnings || [])];
     if (k.truncada) avisos.push(`Se cortó la carrera en ${R.maxCuentas} cuentas (máximo configurado).`);
@@ -497,9 +600,9 @@ function render() {
     const htmlBloques = bloques.map(b => `<div class="bloque">${tarjetaCuenta(...b.ch)}${b.fu ? tarjetaCuenta(...b.fu)
         : `<div class="cuenta vacia"><div class="top"><span>Funded · intento ${b.ch[0].intento}</span></div><div style="margin-top:8px;">${b.ch[0].estado === 'activa' ? 'Pasá el challenge para desbloquear la funded.' : b.ch[0].estado === 'vencida' ? 'El challenge venció: no se desbloquea.' : 'El challenge se quemó: no se desbloquea.'}</div></div>`}</div>`).join('');
 
-    const cab = `<div class="seccion">${escHtml(ultimo.nombre)} <span class="extra">${escHtml(ultimo.estrategia.nombre)} · ${rt.trades} trades en ${rt.dias} días · P&amp;L futuros ${usdS(rt.pnlTotal)} (costos ${usd(rt.costos)}) · win rate ${backtest.winRate.toFixed(1)}% · mejor día ${usdS(rt.mejorDia)} · peor día ${usdS(rt.peorDia)}</span></div>`;
+    const cab = `<div class="seccion">${escHtml(ultimo.nombre)} <span class="extra">${escHtml(ultimo.estrategia.nombre)} · ${rt.trades} trades en ${rt.dias} días · P&amp;L futuros ${usdS(rt.pnlTotal)} (costos ${usd(rt.costos)}) · win rate ${pct(rt.trades ? rt.ganadores / rt.trades : null, 1)} · mejor día ${usdS(rt.mejorDia)} · peor día ${usdS(rt.peorDia)}</span></div>`;
 
-    $('results').innerHTML = avisosHtml + cab + kpis
+    $('results').innerHTML = avisosHtml + cab + kpis + htmlFuentes()
         + `<div class="seccion">Carrera de cuentas <span class="extra">— cada bloque es un intento: el challenge y, si pasó, su funded. Click para ver el detalle.</span></div>`
         + (bloques.length ? `<div class="bloques">${htmlBloques}</div>` : '<div class="caja">Sin trades en el período.</div>')
         + `<div class="seccion">Caja acumulada <span class="extra">— retiros cobrados − gasto en cuentas, en el tiempo</span></div><div class="caja">${svgCaja()}</div>`
@@ -565,6 +668,24 @@ function htmlArranques(a, R) {
     <div class="caja"><div class="tira">${a.filas.map(f => `<span style="background:${color(f)}" title="${escHtml(titulo(f))}"></span>`).join('')}</div>
         <div class="leyenda"><span><i style="background:#23e07f"></i>pasó y la funded cobró</span><span><i style="background:#1f9e5c"></i>pasó, funded sin cobrar</span><span><i style="background:#ff4d5e"></i>se quemó</span><span><i style="background:#f5b041"></i>venció</span><span><i style="background:#3a414c"></i>no terminó (fin de datos)</span></div>
         <div class="nota" style="margin-top:8px;">Cada cuadrado es un día de inicio (pasá el mouse para ver el resultado). Las funded que llegan al final de los datos sin quemarse cuentan con lo cobrado hasta ahí.</div></div>`;
+}
+
+// ── Fuentes y combinación ────────────────────────────────────────────
+function htmlFuentes() {
+    const fu = ultimo.fuentes, cb = ultimo.combinacion;
+    if (!fu) return '';
+    const pf = fu.porFuente, varias = pf.length > 1;
+    const omit = p => p.omAbiertas + p.omDia + p.omDiaFuente;
+    const periodo = cb && cb.rango ? `${fDiaTs(cb.rango.desde)} → ${fDiaTs(cb.rango.hasta)}` : '';
+    if (!varias && !omit(pf[0]) && pf[0].enPeriodo === pf[0].total) return '';
+    const filas = pf.map((p, i) => `<tr><td>${i + 1}. ${p.tipo === 'csv' ? '📄' : '⚙️'} ${escHtml(p.nombre)}</td><td>${fDiaTs(p.desde)} → ${fDiaTs(p.hasta)}</td>
+        <td class="num">${p.enPeriodo}${p.enPeriodo !== p.total ? ` <span style="color:var(--mute)">de ${p.total}</span>` : ''}</td><td class="num pos">${p.aceptados}</td>
+        <td class="num ${omit(p) ? 'amb' : ''}">${omit(p)}${omit(p) ? ` <span style="color:var(--mute);font-size:10.5px;">(${[p.omAbiertas && p.omAbiertas + ' abiertas', p.omDia && p.omDia + ' día', p.omDiaFuente && p.omDiaFuente + ' día/fuente'].filter(Boolean).join(' · ')})</span>` : ''}</td>
+        <td class="num">${pct(p.aceptados ? p.ganadores / p.aceptados : null, 1)}</td><td class="num ${cls(p.pnl)}">${usdS(p.pnl)}</td><td class="num neg">${usdS(p.peorDia)}</td></tr>`).join('');
+    const corr = fu.correlaciones.filter(c => c.r != null);
+    return `<div class="seccion">Fuentes <span class="extra">— período simulado ${periodo}${cb && cb.maxAbiertas ? ` · máx. ${cb.maxAbiertas} posición(es) a la vez` : ''}</span></div>
+    <div class="caja"><table class="tbl"><thead><tr><th>Fuente (prioridad)</th><th>Datos</th><th class="num">Trades en el período</th><th class="num">Operados</th><th class="num">Omitidos</th><th class="num">Win rate</th><th class="num">P&amp;L futuros</th><th class="num">Peor día</th></tr></thead><tbody>${filas}</tbody></table>
+    ${corr.length ? `<div class="nota" style="margin-top:8px;">Correlación del P&amp;L diario: ${corr.map(c => `${c.a + 1}↔${c.b + 1} <b class="${c.r > .5 ? 'neg' : c.r > .25 ? 'amb' : 'pos'}">${c.r.toFixed(2)}</b>`).join(' · ')} — cuanto más baja, más se compensan los días malos.</div>` : ''}</div>`;
 }
 
 // ── Monte Carlo ──────────────────────────────────────────────────────
@@ -775,12 +896,16 @@ async function descargarExcel() {
     let local = null;
     try { local = JSON.parse(localStorage.getItem('accionesFondeoForm') || 'null'); } catch (_) {}
     renderCampos(completarReglas(local && local.reglas), { ...DEF.tamano, ...(local && local.tamano || {}) });
+    if (DEF.zonas) $('csv-zona').innerHTML = DEF.zonas.map(z => `<option value="${z}">${{ 'America/Argentina/Buenos_Aires': 'Buenos Aires', 'America/New_York': 'Nueva York', 'Etc/UTC': 'UTC' }[z] || z}</option>`).join('');
     await Promise.all([cargarFuentes(), refrescarReglas(local && local.nombreReglas)]);
     if (local && local.fuente && [...$('sel-fuente').options].some(o => o.value === local.fuente)) $('sel-fuente').value = local.fuente;
     $('sel-fuente').onchange = onFuente;
     onFuente();
     if (local && local.dias) $('g-dias').value = local.dias;
     aplicarMC(local && local.mc);
+    aplicarComb(local && local.comb);
+    fuentes = (local && Array.isArray(local.fuentes) ? local.fuentes : []).filter(f => f.tipo !== 'csv' || importados.some(i => i.id === f.id));
+    renderFuentes();
     if (local && local.nombreReglas) $('reglas-nombre').value = local.nombreReglas;
     renderComparativa();
 })();
