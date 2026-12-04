@@ -159,6 +159,15 @@
 
         <div id="campos-reglas"></div>
 
+        <details class="grupo" open><summary>Monte Carlo</summary>
+            <div class="form-row"><label for="mc-on">Incluir en la simulación</label><input id="mc-on" type="checkbox" class="form-check" checked></div>
+            <div class="form-row"><label for="mc-sims">Simulaciones</label><input id="mc-sims" class="form-input" type="number" min="100" max="20000" step="1000" value="10000"></div>
+            <div class="form-row"><label for="mc-bloque">Sortear días en bloques de</label><select id="mc-bloque" class="form-select"><option value="1">1 día (independientes)</option><option value="5" selected>5 días (semana)</option><option value="20">20 días (mes)</option></select></div>
+            <div class="form-row"><label for="mc-dias">Días de mercado por simulación (0 = como el período)</label><input id="mc-dias" class="form-input" type="number" min="0" max="2000" value="0"></div>
+            <div class="form-row"><label for="mc-semilla">Semilla</label><input id="mc-semilla" class="form-input" type="number" min="0" value="1"></div>
+            <div class="nota">Arma años sintéticos sorteando días reales del período (con todos sus trades) y corre la carrera completa en cada uno. Los bloques largos conservan rachas y rachas de mercado; con 1 día se asume que los días son independientes. Misma semilla = mismo resultado.</div>
+        </details>
+
         <button id="btn-run" class="btn btn-azul btn-run" onclick="simular()">▶ Simular cuenta fondeada</button>
     </div>
 
@@ -374,8 +383,19 @@ function onFuente() {
 }
 
 // ── Persistencia local del formulario ────────────────────────────────
+const CAMPOS_MC = { simulaciones: 'mc-sims', bloque: 'mc-bloque', dias: 'mc-dias', semilla: 'mc-semilla' };
+function leerMC() {
+    const m = { on: $('mc-on').checked };
+    for (const [k, id] of Object.entries(CAMPOS_MC)) m[k] = Number($(id).value);
+    return m;
+}
+function aplicarMC(m) {
+    if (!m) return;
+    $('mc-on').checked = m.on !== false;
+    for (const [k, id] of Object.entries(CAMPOS_MC)) if (m[k] != null) $(id).value = m[k];
+}
 function guardarLocal() {
-    try { localStorage.setItem('accionesFondeoForm', JSON.stringify({ ...leerReglas(), fuente: $('sel-fuente').value, dias: $('g-dias').value, nombreReglas: $('reglas-nombre').value })); } catch (_) {}
+    try { localStorage.setItem('accionesFondeoForm', JSON.stringify({ ...leerReglas(), mc: leerMC(), fuente: $('sel-fuente').value, dias: $('g-dias').value, nombreReglas: $('reglas-nombre').value })); } catch (_) {}
 }
 
 // ── Simulación ───────────────────────────────────────────────────────
@@ -384,7 +404,8 @@ async function simular() {
     if (!f) return alert('Elegí una estrategia del backtest.');
     const { reglas, tamano } = leerReglas();
     guardarLocal();
-    const body = { activo: ACTIVO, estrategia: f.form.estrategia, params: f.form.valores || {}, lookbackDays: Number($('g-dias').value), reglas, tamano };
+    const mc = leerMC();
+    const body = { activo: ACTIVO, estrategia: f.form.estrategia, params: f.form.valores || {}, lookbackDays: Number($('g-dias').value), reglas, tamano, montecarlo: mc.on ? mc : null };
     const btn = $('btn-run');
     btn.disabled = true; btn.textContent = '⏳ Corriendo backtest y simulación…';
     $('results').innerHTML = '<div class="loading-msg">Corriendo el backtest sobre velas de 1 minuto y pasando los trades por las reglas…</div>';
@@ -482,7 +503,8 @@ function render() {
         + `<div class="seccion">Carrera de cuentas <span class="extra">— cada bloque es un intento: el challenge y, si pasó, su funded. Click para ver el detalle.</span></div>`
         + (bloques.length ? `<div class="bloques">${htmlBloques}</div>` : '<div class="caja">Sin trades en el período.</div>')
         + `<div class="seccion">Caja acumulada <span class="extra">— retiros cobrados − gasto en cuentas, en el tiempo</span></div><div class="caja">${svgCaja()}</div>`
-        + htmlArranques(arranques, R);
+        + htmlArranques(arranques, R)
+        + htmlMontecarlo(ultimo.montecarlo, R);
 }
 
 // Curva de caja: cada compra de cuenta resta, cada retiro suma.
@@ -543,6 +565,41 @@ function htmlArranques(a, R) {
     <div class="caja"><div class="tira">${a.filas.map(f => `<span style="background:${color(f)}" title="${escHtml(titulo(f))}"></span>`).join('')}</div>
         <div class="leyenda"><span><i style="background:#23e07f"></i>pasó y la funded cobró</span><span><i style="background:#1f9e5c"></i>pasó, funded sin cobrar</span><span><i style="background:#ff4d5e"></i>se quemó</span><span><i style="background:#f5b041"></i>venció</span><span><i style="background:#3a414c"></i>no terminó (fin de datos)</span></div>
         <div class="nota" style="margin-top:8px;">Cada cuadrado es un día de inicio (pasá el mouse para ver el resultado). Las funded que llegan al final de los datos sin quemarse cuentan con lo cobrado hasta ahí.</div></div>`;
+}
+
+// ── Monte Carlo ──────────────────────────────────────────────────────
+function htmlMontecarlo(m, R) {
+    if (!m) return `<div class="seccion">Monte Carlo <span class="extra">— desactivado (se activa en el panel de la izquierda)</span></div>`;
+    if (m.error) return `<div class="seccion">Monte Carlo</div><div class="caja">${escHtml(m.error)}</div>`;
+    const o = m.opciones, colTasa = v => v >= .7 ? 'pos' : v >= .4 ? 'amb' : 'neg';
+    const u = v => v == null ? '—' : usd(v), us = v => v == null ? '—' : usdS(v);
+    return `<div class="seccion">Monte Carlo <span class="extra">— ${o.simulaciones.toLocaleString('es-AR')} carreras de ${o.dias} días de mercado, sorteando bloques de ${o.bloque} día(s) entre los ${m.diasReales} del período (${m.diasConTrades} con trades)</span></div>
+    <div class="grid-stats">
+        <div class="mini"><div class="lbl">Cobra al menos una vez</div><div class="val ${colTasa(m.probCobro)}">${pct(m.probCobro, 1)}</div><div class="det">en ${o.dias} días de mercado</div></div>
+        <div class="mini"><div class="lbl">Termina con neto &gt; 0</div><div class="val ${colTasa(m.probNetoPositivo)}">${pct(m.probNetoPositivo, 1)}</div><div class="det">ningún pase: ${pct(m.probSinPase, 1)}</div></div>
+        <div class="mini"><div class="lbl">Pass rate</div><div class="val ${colTasa(m.passRate)}">${pct(m.passRate, 1)}</div><div class="det">challenge → cobro ${pct(m.challengeAPago, 1)}</div></div>
+        <div class="mini"><div class="lbl">Neto (mediana)</div><div class="val ${cls(m.neto.p50)}">${us(m.neto.p50)}</div><div class="det">P5 ${us(m.neto.p5)} · P95 ${us(m.neto.p95)}</div></div>
+        <div class="mini"><div class="lbl">Capital recomendado</div><div class="val amb">${u(m.bolsillo.p95)}</div><div class="det">P95 del máx. de tu bolsillo · P99 ${u(m.bolsillo.p99)}</div></div>
+        <div class="mini"><div class="lbl">Gasto hasta el 1er cobro</div><div class="val neu">${u(m.gastoPrimerCobro.p50)}</div><div class="det">mediana · P90 ${u(m.gastoPrimerCobro.p90)} · P95 ${u(m.gastoPrimerCobro.p95)}</div></div>
+        <div class="mini"><div class="lbl">Días hasta el 1er cobro</div><div class="val neu">${m.diasPrimerCobro.p50 ?? '—'}</div><div class="det">mediana (de mercado) · P90 ${m.diasPrimerCobro.p90 ?? '—'}</div></div>
+        <div class="mini"><div class="lbl">Racha de challenges fallidos</div><div class="val ${m.racha.p95 >= 3 ? 'neg' : 'neu'}">${m.racha.p95}</div><div class="det">P95 · máx ${m.racha.max} · ≥3 seguidos ${pct(m.racha.prob3, 1)}</div></div>
+    </div>
+    <div class="caja">${svgHistograma(m)}</div>
+    <div class="caja"><table class="tbl" style="max-width:560px;"><thead><tr><th>Gastar más de… antes del primer cobro</th><th class="num">Probabilidad</th></tr></thead><tbody>
+        ${m.curvaGasto.map(c => `<tr><td>${usd(c.umbral)} (${Math.round(c.umbral / (R.costoChallenge * R.paralelo || 1))} challenge${c.umbral / (R.costoChallenge * R.paralelo || 1) > 1 ? 's' : ''})</td><td class="num ${c.prob >= .1 ? 'neg' : c.prob >= .02 ? 'amb' : ''}">${pct(c.prob, 1)}</td></tr>`).join('')}
+    </tbody></table>
+    <div class="nota" style="margin-top:8px;">Las carreras que no cobran dentro del horizonte cuentan con todo lo gastado. Monte Carlo reordena los <b>mismos</b> trades del backtest: mide la suerte del orden, no si la estrategia sigue funcionando fuera de este período.</div></div>`;
+}
+function svgHistograma(m) {
+    const h = m.histograma, W = 1000, H = 170, P = 10, n = h.cuentas.length, mx = Math.max(...h.cuentas) || 1;
+    const bw = (W - 2 * P) / n, X = v => P + (v - h.desde) / (h.ancho * n) * (W - 2 * P);
+    const barras = h.cuentas.map((c, i) => {
+        const v0 = h.desde + i * h.ancho, alto = c / mx * (H - 40);
+        return `<rect x="${(P + i * bw + 1).toFixed(1)}" y="${(H - 22 - alto).toFixed(1)}" width="${(bw - 2).toFixed(1)}" height="${alto.toFixed(1)}" fill="${v0 + h.ancho / 2 >= 0 ? '#23e07f' : '#ff4d5e'}" opacity=".75"><title>${usdS(v0)} a ${usdS(v0 + h.ancho)}: ${c} carreras</title></rect>`;
+    }).join('');
+    const marca = (v, t) => v == null ? '' : `<line x1="${X(v)}" x2="${X(v)}" y1="8" y2="${H - 22}" stroke="#c9d1d9" stroke-dasharray="3 3"/><text x="${X(v)}" y="${H - 6}" fill="#9aa4b2" font-size="11" text-anchor="middle">${t} ${usdS(v)}</text>`;
+    return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:170px;">${barras}${marca(m.neto.p5, 'P5')}${marca(m.neto.p50, 'P50')}${marca(m.neto.p95, 'P95')}
+        <text x="${P}" y="14" fill="#6b7480" font-size="11">distribución del neto final (retiros − gasto)</text></svg>`;
 }
 
 // ── Detalle de una cuenta ────────────────────────────────────────────
@@ -626,14 +683,15 @@ function agregarComparativa() {
     const k = ultimo.kpis, s = ultimo.arranques.resumen;
     const clave = `${ultimo.nombre} · ${ultimo.nombreReglas} · ${$('g-dias').value}d`;
     const lista = leerComparativa().filter(x => x.clave !== clave);
-    lista.unshift({ clave, cuentas: k.challenges + k.funded, quemadas: k.quemadas, pasados: k.challengesPasados, roi: k.roi, passRate: s.passRate, retiros: k.retiros, chPago: s.challengeAPago, bolsillo: k.maxBolsillo });
+    lista.unshift({ clave, cuentas: k.challenges + k.funded, quemadas: k.quemadas, pasados: k.challengesPasados, roi: k.roi, passRate: s.passRate, retiros: k.retiros, chPago: s.challengeAPago, bolsillo: k.maxBolsillo,
+        mcP50: ultimo.montecarlo && !ultimo.montecarlo.error ? ultimo.montecarlo.neto.p50 : null, mcCobro: ultimo.montecarlo && !ultimo.montecarlo.error ? ultimo.montecarlo.probCobro : null });
     localStorage.setItem('accionesFondeoComparativa', JSON.stringify(lista.slice(0, 30)));
     renderComparativa();
 }
 function renderComparativa() {
     const l = leerComparativa();
     $('comparativa').innerHTML = l.length ? l.map(x => `<div class="item"><span>${escHtml(x.clave)}</span>
-        <span class="der">${x.cuentas} cuenta(s) · <span class="neg">${x.quemadas} 🔥</span> · <span class="pos">${x.pasados} ✓</span> · pass ${pct(x.passRate)}${x.chPago !== undefined ? ` · →cobro ${pct(x.chPago)} · bolsillo ${usd(x.bolsillo || 0)}` : ''} · ROI <span class="${cls(x.roi)}">${usdS(x.roi)}</span></span></div>`).join('')
+        <span class="der">${x.cuentas} cuenta(s) · <span class="neg">${x.quemadas} 🔥</span> · <span class="pos">${x.pasados} ✓</span> · pass ${pct(x.passRate)}${x.chPago !== undefined ? ` · →cobro ${pct(x.chPago)} · bolsillo ${usd(x.bolsillo || 0)}` : ''}${x.mcP50 != null ? ` · MC P50 <span class="${cls(x.mcP50)}">${usdS(x.mcP50)}</span> cobra ${pct(x.mcCobro)}` : ''} · ROI <span class="${cls(x.roi)}">${usdS(x.roi)}</span></span></div>`).join('')
         : '<div class="item" style="color:var(--mute);">Todavía no hay simulaciones.</div>';
 }
 function borrarComparativa() { localStorage.removeItem('accionesFondeoComparativa'); renderComparativa(); }
@@ -679,6 +737,16 @@ async function descargarExcel() {
         ].map(([Métrica, v]) => ({ Métrica, Valor: typeof v === 'number' ? r2(v) : v ?? '' }));
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(resumen), 'Resumen');
+        const m = ultimo.montecarlo;
+        if (m && !m.error) {
+            const filas = [['Simulaciones', m.opciones.simulaciones], ['Bloque (días)', m.opciones.bloque], ['Días por simulación', m.opciones.dias], ['Semilla', m.opciones.semilla],
+                ['Prob. cobra al menos una vez', m.probCobro], ['Prob. neto > 0', m.probNetoPositivo], ['Prob. ningún pase', m.probSinPase], ['Pass rate', m.passRate], ['Challenge → cobro', m.challengeAPago],
+                ...Object.entries(m.neto).map(([k, v]) => ['Neto ' + k, v]), ...Object.entries(m.bolsillo).map(([k, v]) => ['Máx. bolsillo ' + k, v]),
+                ...Object.entries(m.gastoPrimerCobro).map(([k, v]) => ['Gasto hasta 1er cobro ' + k, v]), ...Object.entries(m.diasPrimerCobro).map(([k, v]) => ['Días hasta 1er cobro ' + k, v]),
+                ...Object.entries(m.racha).map(([k, v]) => ['Racha fallidos ' + k, v]), ...m.curvaGasto.map(c => [`Prob. gastar > $${c.umbral} antes de cobrar`, c.prob])]
+                .map(([Métrica, v]) => ({ Métrica, Valor: typeof v === 'number' ? r2(v) : v ?? '' }));
+            XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(filas), 'Monte Carlo');
+        }
         XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(cuentas), 'Cuentas');
         XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(trades), 'Trades');
         XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(retiros.length ? retiros : [{ Cuenta: 'sin retiros' }]), 'Retiros');
@@ -712,6 +780,7 @@ async function descargarExcel() {
     $('sel-fuente').onchange = onFuente;
     onFuente();
     if (local && local.dias) $('g-dias').value = local.dias;
+    aplicarMC(local && local.mc);
     if (local && local.nombreReglas) $('reglas-nombre').value = local.nombreReglas;
     renderComparativa();
 })();

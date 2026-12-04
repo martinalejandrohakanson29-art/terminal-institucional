@@ -3996,7 +3996,7 @@ app.post('/api/acciones/backtest', autenticar, async (req, res) => {
 // backtest (comisión %, slippage %, funding) se anulan: los de futuros van en "tamano".
 const fondeoSim = require('./lib/fondeo-sim');
 app.get('/api/acciones/fondeo/defaults', autenticar, (req, res) => {
-    res.json({ reglas: fondeoSim.REGLAS_DEFAULT, tamano: fondeoSim.TAMANO_DEFAULT });
+    res.json({ reglas: fondeoSim.REGLAS_DEFAULT, tamano: fondeoSim.TAMANO_DEFAULT, montecarlo: fondeoSim.MC_DEFAULT });
 });
 app.post('/api/acciones/fondeo', autenticar, async (req, res) => {
     const body = req.body || {};
@@ -4004,7 +4004,9 @@ app.post('/api/acciones/fondeo', autenticar, async (req, res) => {
         const bt = await backtestAcciones({ ...body, commission: 0, slippagePerc: 0, fundingPerc: 0, initialCapital: 100000, posicionTipo: 'monto_fijo', posicionValor: 1000,
             cierreForzado: !!(body.reglas && body.reglas.cierreForzado) });
         const baseQty = bt.estrategia.id === 'nq_ema' ? (bt.params.baseQty || 1) : 1;
-        const sim = fondeoSim.simular(bt.trades, { reglas: body.reglas, tamano: body.tamano }, baseQty);
+        const dias = Math.min(Math.max(parseInt(body.lookbackDays) || 30, 1), 800);
+        const rango = { desde: Math.max(Date.now() - dias * 86400000, bt.velas.desde), hasta: bt.velas.hasta };
+        const sim = fondeoSim.simular(bt.trades, { reglas: body.reglas, tamano: body.tamano, montecarlo: body.montecarlo || null, rango }, baseQty);
         res.json({
             ...sim, warnings: bt.warnings, estrategia: bt.estrategia, activo: bt.activo, velas: bt.velas,
             backtest: { totalTrades: bt.stats.totalTrades, winRate: bt.stats.winRate, profitFactor: bt.stats.profitFactor, maxWinStreak: bt.stats.maxWinStreak, maxLossStreak: bt.stats.maxLossStreak },
