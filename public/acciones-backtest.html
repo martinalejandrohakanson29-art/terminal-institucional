@@ -77,6 +77,7 @@
 <div id="header">
     <a id="link-volver" href="/acciones" class="back-link">← Acciones</a>
     <h2 id="titulo">Backtest</h2>
+    <a id="link-fondeo" href="/acciones/fondeo" class="back-link" style="border:1px solid #2962FF;border-radius:5px;padding:3px 10px;" title="Pasar los trades de una estrategia por las reglas de una cuenta fondeada">🏦 Simular fondeo</a>
     <span style="font-size:11px;color:#94a3b8;margin-left:auto;">Velas 1m de BingX · lógica de los scripts de Pine tal cual · horarios en Argentina (UTC-3)</span>
 </div>
 
@@ -161,7 +162,7 @@ const GRUPOS = {
         ['Dirección', [['enableLongs', 'Activar LONG'], ['enableShorts', 'Activar SHORT']]],
         ['Horario', HORARIO, true],
         ['Días', [['useDayFilter', 'Usar filtro días'], ...DIAS]],
-        ['Gestión', [['stopLossPct', 'SL %'], ['baseTargetR', 'TP normal R']], true],
+        ['Gestión', [['stopLossPct', 'SL %'], ['stopLossTicks', 'SL en ticks (0 = usar %)'], ['baseTargetR', 'TP normal R']], true],
         ['Press Winners', [['useAddPosition', 'Activar agregado de posición'], ['addTriggerR', 'Agregar cuando alcanza +R'], ['extendedTargetR', 'TP después del agregado R'], ['moveBaseToBE', 'Mover entrada inicial a BE'], ['baseProtectedR', 'SL entrada inicial después de agregar R']], true],
         ['Cantidad', [['baseQty', 'Cantidad entrada inicial'], ['addQty', 'Cantidad adicional']]],
         ['EMAs 1m', [['emaFastLength', 'EMA rápida'], ['emaMidLength', 'EMA media'], ['emaSlowLength', 'EMA lenta']]],
@@ -175,7 +176,7 @@ const GRUPOS = {
         ['Dirección', [['enableLongs', 'Activar LONG'], ['enableShorts', 'Activar SHORT']]],
         ['Horario', HORARIO, true],
         ['Días', [['useDayFilter', 'Usar filtro días'], ...DIAS]],
-        ['Gestión', [['exitMode', 'Modo salida'], ['riskReward', 'Ratio TP'], ['stopLossPct', 'SL %'], ['manualTPPct', 'TP manual %'], ['structuralBufferPct', 'Buffer SL estructural %']], true],
+        ['Gestión', [['exitMode', 'Modo salida'], ['riskReward', 'Ratio TP'], ['stopLossPct', 'SL %'], ['stopLossTicks', 'SL en ticks (0 = usar %)'], ['manualTPPct', 'TP manual %'], ['structuralBufferPct', 'Buffer SL estructural %']], true],
         ['Liquidez', [['liquidityPivotTf', 'TF Pivot liquidez'], ['pivotLeft', 'Pivot izquierda'], ['pivotRight', 'Pivot derecha'], ['useSweepDistance', 'Usar barrida mínima'], ['minSweepPct', 'Barrida mínima %']]],
         ['Sobreextensión', [['useExtensionFilter', 'Usar sobreextensión EMA'], ['extensionTf', 'TF EMA extensión'], ['extensionEmaLength', 'Período EMA extensión'], ['minExtensionPct', 'Extensión mínima %']]],
         ['DI', [['useDIFilter', 'Usar DI'], ['diTf', 'TF DI'], ['diLength', 'Período DI'], ['adxSmoothing', 'Suavizado ADX'], ['diMin', 'DI mínimo previo'], ['requireDILoss', 'Exigir pérdida de fuerza DI']]],
@@ -611,6 +612,7 @@ function prepararGrafico(e) {
     const me = await fetch('/api/auth/me', { credentials: 'same-origin' });
     if (!me.ok) { location.replace('/'); return; }
     $('link-volver').href = `/acciones?activo=${encodeURIComponent(ACTIVO)}`;
+    $('link-fondeo').href = `/acciones/fondeo?activo=${encodeURIComponent(ACTIVO)}`;
     try {
         const act = await (await fetch('/api/acciones/activos', { credentials: 'same-origin' })).json();
         const a = act.find(x => x.id === ACTIVO);

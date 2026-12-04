@@ -350,6 +350,7 @@
                 <div style="display:flex; align-items:center; gap:3px; border-left:2px solid #d1d4dc; margin-left:3px; padding-left:5px;">
                     <a href="/acciones" id="btn-nav-seccion" class="btn-tiempo" style="text-decoration:none;" title="Índices y acciones (BingX)">Acciones</a>
                     <a href="/estrategias" id="btn-nav-backtest" class="btn-tiempo" style="text-decoration:none;">Backtest</a>
+                    <a href="/acciones/fondeo" id="btn-nav-fondeo" class="btn-tiempo" style="display:none; text-decoration:none;" title="Simular una estrategia del backtest en una cuenta fondeada">Fondeo</a>
                     <div id="backtest-overlay-bar" style="display:none; align-items:center; gap:3px; border-left:1px solid #d1d4dc; padding-left:5px; margin-left:2px;">
                         <span style="font-size:10px;color:#2962FF;font-weight:bold;" id="backtest-overlay-count"></span>
                         <button onclick="limpiarBacktestOverlays()" title="Quitar operaciones del gráfico" style="height:20px;padding:0 5px;border:1px solid #d1d4dc;border-radius:3px;font-size:10px;background:#f0f2f5;color:#64748b;cursor:pointer;">✕</button>
@@ -623,6 +624,9 @@
             const bt = document.getElementById('btn-nav-backtest');
             bt.href = `/acciones/backtest?activo=${encodeURIComponent(activoActual || '')}`;
             bt.title = 'Backtest de las estrategias NQ sobre este activo';
+            const fo = document.getElementById('btn-nav-fondeo');
+            fo.href = `/acciones/fondeo?activo=${encodeURIComponent(activoActual || '')}`;
+            fo.style.display = '';
         }
 
         async function cargarActivos() {

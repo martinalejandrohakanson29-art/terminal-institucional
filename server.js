@@ -3951,36 +3951,116 @@ app.get('/api/acciones/estrategias', autenticar, (req, res) => {
         exitModes: estrategiasNQ.EXIT_MODES, zonas: estrategiasNQ.ZONAS,
     });
 });
-app.post('/api/acciones/backtest', autenticar, async (req, res) => {
-    const activo = getActivo(req.body && req.body.activo);
-    if (!activo) return res.status(400).json({ error: 'Activo desconocido.' });
-    const estrategia = String(req.body.estrategia || '');
-    if (!ESTRATEGIAS_ACCIONES[estrategia]) return res.status(400).json({ error: 'Estrategia desconocida.' });
+// Corre el backtest de una estrategia NQ sobre un activo de /acciones. Lo usan /backtest y
+// /fondeo. Lanza Error con .status para los errores de validación.
+async function backtestAcciones(body) {
+    const activo = getActivo(body && body.activo);
+    if (!activo) throw Object.assign(new Error('Activo desconocido.'), { status: 400 });
+    const estrategia = String(body.estrategia || '');
+    if (!ESTRATEGIAS_ACCIONES[estrategia]) throw Object.assign(new Error('Estrategia desconocida.'), { status: 400 });
     if (backtestsActivos >= MAX_BACKTESTS_SIMULTANEOS) {
-        return res.status(429).json({ error: `Ya hay ${MAX_BACKTESTS_SIMULTANEOS} backtests corriendo; esperá a que terminen y reintentá.` });
+        throw Object.assign(new Error(`Ya hay ${MAX_BACKTESTS_SIMULTANEOS} backtests corriendo; esperá a que terminen y reintentá.`), { status: 429 });
     }
     backtestsActivos++;
     try {
-        const dias = Math.min(Math.max(parseInt(req.body.lookbackDays) || 30, 1), 800);
+        const dias = Math.min(Math.max(parseInt(body.lookbackDays) || 30, 1), 800);
         const desdeTs = Date.now() - dias * 86400000;
         // 7 días extra de calentamiento: la EMA 50 de 1h necesita ~50 velas horarias (más fines
         // de semana sin mercado en la primera parte del histórico).
         const filas = await servicioActivos.filas1m(activo, desdeTs - 7 * 86400000);
         if (!filas.length) throw new Error(`Todavía no hay velas de ${activo.nombre} en la BD.`);
-        const r = estrategiasNQ.correrBacktest(estrategia, filas, { ...req.body, desdeTs });
+        const r = estrategiasNQ.correrBacktest(estrategia, filas, { ...body, desdeTs });
         if (filas[0][0] > desdeTs) {
             r.warnings.push(`El histórico de ${activo.nombre} empieza el ${new Date(filas[0][0]).toISOString().slice(0, 10)}: el período pedido (${dias} días) se recortó a lo disponible.`);
         }
         r.estrategia = { id: estrategia, nombre: ESTRATEGIAS_ACCIONES[estrategia] };
         r.activo = { id: activo.id, nombre: activo.nombre };
         r.velas = { total: filas.length, desde: filas[0][0], hasta: filas[filas.length - 1][0] };
-        res.json(r);
-    } catch (e) {
-        console.error('Error backtest acciones:', e.message);
-        res.status(400).json({ error: e.message });
+        return r;
     } finally {
         backtestsActivos--;
     }
+}
+app.post('/api/acciones/backtest', autenticar, async (req, res) => {
+    try {
+        res.json(await backtestAcciones(req.body || {}));
+    } catch (e) {
+        if (!e.status) console.error('Error backtest acciones:', e.message);
+        res.status(e.status || 400).json({ error: e.message });
+    }
+});
+
+// ── Simulación de cuenta fondeada (/acciones/fondeo) ──
+// Corre el backtest y pasa sus trades, convertidos a P&L de futuros (puntos × $/punto ×
+// contratos), por las reglas del challenge/funded (lib/fondeo-sim.js). Los costos del
+// backtest (comisión %, slippage %, funding) se anulan: los de futuros van en "tamano".
+const fondeoSim = require('./lib/fondeo-sim');
+app.get('/api/acciones/fondeo/defaults', autenticar, (req, res) => {
+    res.json({ reglas: fondeoSim.REGLAS_DEFAULT, tamano: fondeoSim.TAMANO_DEFAULT });
+});
+app.post('/api/acciones/fondeo', autenticar, async (req, res) => {
+    const body = req.body || {};
+    try {
+        const bt = await backtestAcciones({ ...body, commission: 0, slippagePerc: 0, fundingPerc: 0, initialCapital: 100000, posicionTipo: 'monto_fijo', posicionValor: 1000 });
+        const baseQty = bt.estrategia.id === 'nq_ema' ? (bt.params.baseQty || 1) : 1;
+        const sim = fondeoSim.simular(bt.trades, { reglas: body.reglas, tamano: body.tamano }, baseQty);
+        res.json({
+            ...sim, warnings: bt.warnings, estrategia: bt.estrategia, activo: bt.activo, velas: bt.velas,
+            backtest: { totalTrades: bt.stats.totalTrades, winRate: bt.stats.winRate, profitFactor: bt.stats.profitFactor, maxWinStreak: bt.stats.maxWinStreak, maxLossStreak: bt.stats.maxLossStreak },
+        });
+    } catch (e) {
+        if (!e.status) console.error('Error simulación fondeo:', e.message);
+        res.status(e.status || 400).json({ error: e.message });
+    }
+});
+
+// Juegos de reglas guardados con nombre (propios editables; los de otros, solo lectura).
+let tablaReglasFondeoLista = null;
+function asegurarTablaReglasFondeo() {
+    if (!tablaReglasFondeoLista) {
+        tablaReglasFondeoLista = pool.query(`
+            CREATE TABLE IF NOT EXISTS fondeo_reglas (
+                id SERIAL PRIMARY KEY,
+                usuario_id INTEGER REFERENCES usuarios(id) ON DELETE CASCADE,
+                nombre VARCHAR(100) NOT NULL,
+                reglas JSONB NOT NULL,
+                actualizado_en TIMESTAMP DEFAULT NOW(),
+                UNIQUE(usuario_id, nombre)
+            )`).catch(e => { tablaReglasFondeoLista = null; throw e; });
+    }
+    return tablaReglasFondeoLista;
+}
+app.get('/api/acciones/fondeo/reglas', autenticar, async (req, res) => {
+    try {
+        await asegurarTablaReglasFondeo();
+        const r = await pool.query(
+            `SELECT f.nombre, f.reglas, f.actualizado_en, u.username AS propietario, (f.usuario_id = $1) AS es_propia
+             FROM fondeo_reglas f JOIN usuarios u ON u.id = f.usuario_id
+             ORDER BY es_propia DESC, u.username ASC, f.nombre ASC`, [req.usuario.id]);
+        res.json(r.rows);
+    } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/acciones/fondeo/reglas', autenticar, async (req, res) => {
+    const { nombre, reglas } = req.body || {};
+    if (!nombre || !String(nombre).trim()) return res.status(400).json({ error: 'Nombre requerido' });
+    if (!reglas || typeof reglas !== 'object') return res.status(400).json({ error: 'Reglas inválidas' });
+    try {
+        await asegurarTablaReglasFondeo();
+        const guardar = { reglas: fondeoSim.normalizarReglas(reglas.reglas || {}), tamano: fondeoSim.normalizarTamano(reglas.tamano || {}) };
+        await pool.query(
+            `INSERT INTO fondeo_reglas (usuario_id, nombre, reglas, actualizado_en) VALUES ($1, $2, $3, NOW())
+             ON CONFLICT (usuario_id, nombre) DO UPDATE SET reglas = EXCLUDED.reglas, actualizado_en = NOW()`,
+            [req.usuario.id, String(nombre).trim().slice(0, 100), guardar]);
+        res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.delete('/api/acciones/fondeo/reglas/:nombre', autenticar, async (req, res) => {
+    try {
+        await asegurarTablaReglasFondeo();
+        const r = await pool.query('DELETE FROM fondeo_reglas WHERE usuario_id = $1 AND nombre = $2', [req.usuario.id, req.params.nombre]);
+        if (r.rowCount === 0) return res.status(404).json({ error: 'No encontrada' });
+        res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 // ── Estrategias guardadas de /acciones/backtest ──
@@ -4280,6 +4360,7 @@ app.get('/estrategias', (req, res) => res.sendFile(path.join(__dirname, 'public'
 // (solo gráfico + indicadores de precio, sin ballenas/OI/auto-trading de BTC).
 app.get('/acciones', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 app.get('/acciones/backtest', (req, res) => res.sendFile(path.join(__dirname, 'public', 'acciones-backtest.html')));
+app.get('/acciones/fondeo', (req, res) => res.sendFile(path.join(__dirname, 'public', 'acciones-fondeo.html')));
 
 // index: false evita que express.static sirva index.html automáticamente para "/"
 app.use(express.static(path.join(__dirname, 'public'), { index: false }));

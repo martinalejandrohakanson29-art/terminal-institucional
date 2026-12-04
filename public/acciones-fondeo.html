@@ -1,0 +1,675 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simulación de fondeo · Acciones</title>
+    <link rel="icon" href="data:,">
+    <style>
+        :root {
+            --bg: #0a0c0f; --panel: #111419; --card: #15191f; --card2: #1a1f26; --borde: #262c35; --borde2: #313844;
+            --txt: #e6e8eb; --sub: #9aa3b0; --mute: #6b7480; --azul: #1f6fff; --azul2: #3b82ff;
+            --verde: #23e07f; --rojo: #ff4d5e; --ambar: #f5b041; --mono: 'JetBrains Mono', 'Cascadia Mono', Consolas, monospace;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: 'Segoe UI', Arial, sans-serif; background: var(--bg); color: var(--txt); min-height: 100vh; overflow: hidden; font-size: 13px; }
+        a { color: var(--azul2); }
+        #header { background: var(--panel); border-bottom: 1px solid var(--borde); padding: 0 20px; display: flex; align-items: center; gap: 16px; height: 48px; }
+        #header h2 { font-size: 15px; font-weight: 700; }
+        .back-link { color: var(--azul2); text-decoration: none; font-size: 13px; white-space: nowrap; }
+        .back-link:hover { text-decoration: underline; }
+        #main { display: flex; height: calc(100vh - 48px); }
+
+        /* Panel de reglas */
+        #form-panel { width: 320px; min-width: 320px; background: var(--panel); border-right: 1px solid var(--borde); overflow-y: auto; }
+        .form-section, details.grupo { border-bottom: 1px solid var(--borde); padding: 11px 14px; }
+        .form-section h3, details.grupo > summary { font-size: 10px; font-weight: 700; color: var(--sub); text-transform: uppercase; letter-spacing: .9px; margin-bottom: 8px; }
+        details.grupo > summary { cursor: pointer; margin-bottom: 0; list-style: none; display: flex; justify-content: space-between; }
+        details.grupo > summary::after { content: '▼'; font-size: 7px; color: var(--mute); }
+        details.grupo[open] > summary::after { content: '▲'; }
+        details.grupo[open] > summary { margin-bottom: 8px; }
+        .form-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; gap: 8px; }
+        .form-row label { font-size: 12px; color: #c7cdd6; }
+        .form-input, .form-select, .strat-select, .strat-name-input { background: var(--card2); color: var(--txt); border: 1px solid var(--borde2); border-radius: 5px; font-size: 12px; padding: 4px 7px; }
+        .form-input { width: 86px; text-align: right; font-family: var(--mono); }
+        .form-select { width: 150px; }
+        .form-input:focus, .form-select:focus, .strat-select:focus, .strat-name-input:focus { outline: none; border-color: var(--azul); }
+        .form-check { cursor: pointer; accent-color: var(--azul); width: 14px; height: 14px; }
+        .strat-select, .strat-name-input { flex: 1; min-width: 0; }
+        .nota { font-size: 10.5px; color: var(--mute); line-height: 1.45; margin-top: 4px; }
+        .btn { padding: 6px 12px; border-radius: 6px; font-size: 12px; font-weight: 600; cursor: pointer; border: 1px solid var(--borde2); background: var(--card2); color: var(--txt); white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
+        .btn:hover:not(:disabled) { border-color: var(--azul); }
+        .btn:disabled { opacity: .45; cursor: not-allowed; }
+        .btn-azul { background: var(--azul); border-color: var(--azul); color: #fff; } .btn-azul:hover:not(:disabled) { background: var(--azul2); }
+        .btn-rojo { color: var(--rojo); border-color: rgba(255,77,94,.55); background: transparent; } .btn-rojo:hover:not(:disabled) { background: rgba(255,77,94,.08); border-color: var(--rojo); }
+        .btn-sm { padding: 4px 9px; font-size: 11px; }
+        .strat-msg { font-size: 10.5px; margin-top: 5px; min-height: 14px; } .strat-msg.ok { color: var(--verde); } .strat-msg.err { color: var(--rojo); }
+        .btn-run { margin: 14px; width: calc(100% - 28px); padding: 11px; font-size: 13px; justify-content: center; }
+
+        /* Resultados */
+        #results-panel { flex: 1; overflow-y: auto; padding: 18px 22px 40px; min-width: 0; }
+        .titulo-sim { font-size: 21px; font-weight: 800; letter-spacing: -.3px; }
+        .sub-sim { color: var(--sub); margin: 4px 0 12px; }
+        .toolbar { display: flex; gap: 8px; margin-bottom: 18px; flex-wrap: wrap; }
+        .kpis { display: grid; grid-template-columns: repeat(6, minmax(130px, 1fr)); gap: 12px; margin-bottom: 22px; }
+        @media (max-width: 1350px) { .kpis { grid-template-columns: repeat(3, 1fr); } }
+        .kpi { background: var(--card); border: 1px solid var(--borde); border-radius: 10px; padding: 13px 15px 14px; position: relative; }
+        .kpi .lbl { font-size: 10px; color: var(--sub); text-transform: uppercase; letter-spacing: 1px; padding-right: 22px; line-height: 1.4; }
+        .kpi .ico { position: absolute; right: 12px; top: 11px; font-size: 13px; }
+        .kpi .val { font-family: var(--mono); font-size: 25px; font-weight: 800; margin-top: 7px; }
+        .kpi .det { font-size: 11.5px; color: var(--sub); margin-top: 3px; }
+        .pos { color: var(--verde); } .neg { color: var(--rojo); } .azul { color: var(--azul2); } .neu { color: var(--txt); } .amb { color: var(--ambar); }
+        .seccion { font-size: 10.5px; font-weight: 700; color: var(--sub); text-transform: uppercase; letter-spacing: 1px; margin: 4px 0 10px; display: flex; align-items: center; gap: 10px; }
+        .seccion .extra { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--mute); }
+        .bloques { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; margin-bottom: 24px; }
+        .bloque { display: flex; flex-direction: column; gap: 8px; }
+        .cuenta { background: var(--card); border: 1px solid var(--borde); border-radius: 10px; padding: 13px 15px; cursor: pointer; transition: border-color .15s, background .15s; }
+        .cuenta:hover { border-color: var(--borde2); background: var(--card2); }
+        .cuenta.vacia { cursor: default; color: var(--sub); font-size: 12px; line-height: 1.5; }
+        .cuenta.vacia:hover { background: var(--card); border-color: var(--borde); }
+        .cuenta .top { display: flex; justify-content: space-between; align-items: center; font-size: 10.5px; color: var(--sub); text-transform: uppercase; letter-spacing: .9px; }
+        .estado { font-size: 10px; font-weight: 700; letter-spacing: .4px; }
+        .cuenta .fila { display: flex; justify-content: space-between; align-items: baseline; margin-top: 10px; }
+        .cuenta .bal { font-family: var(--mono); font-size: 20px; font-weight: 800; }
+        .cuenta .pnl { font-family: var(--mono); font-size: 13px; font-weight: 700; }
+        .cuenta .lin { font-size: 12px; color: #c7cdd6; margin-top: 4px; }
+        .cuenta .meta { font-size: 11px; color: var(--mute); margin-top: 6px; }
+        .barra { height: 4px; background: var(--card2); border-radius: 3px; margin-top: 9px; overflow: hidden; }
+        .barra > div { height: 100%; border-radius: 3px; }
+        .lista { background: var(--card); border: 1px solid var(--borde); border-radius: 10px; margin-bottom: 24px; overflow: hidden; }
+        .lista .item { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--borde); gap: 10px; }
+        .lista .item:last-child { border-bottom: none; }
+        .lista .der { font-family: var(--mono); font-size: 12px; white-space: nowrap; }
+        .grid-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 10px; margin-bottom: 12px; }
+        .mini { background: var(--card); border: 1px solid var(--borde); border-radius: 9px; padding: 10px 12px; }
+        .mini .lbl { font-size: 10px; color: var(--sub); text-transform: uppercase; letter-spacing: .8px; }
+        .mini .val { font-family: var(--mono); font-size: 17px; font-weight: 800; margin-top: 4px; }
+        .mini .det { font-size: 11px; color: var(--mute); margin-top: 2px; }
+        .caja { background: var(--card); border: 1px solid var(--borde); border-radius: 10px; padding: 14px; margin-bottom: 24px; }
+        .tira { display: flex; flex-wrap: wrap; gap: 3px; }
+        .tira span { width: 13px; height: 13px; border-radius: 3px; display: inline-block; }
+        .leyenda { display: flex; gap: 14px; font-size: 11px; color: var(--sub); margin-top: 10px; flex-wrap: wrap; }
+        .leyenda i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+        .placeholder { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 70vh; color: var(--sub); gap: 12px; font-size: 14px; text-align: center; line-height: 1.6; }
+        .loading-msg { display: flex; align-items: center; justify-content: center; height: 240px; color: var(--sub); }
+        .aviso { background: rgba(245,176,65,.08); border: 1px solid rgba(245,176,65,.45); border-radius: 9px; padding: 10px 13px; margin-bottom: 16px; font-size: 12px; color: #f3cf8c; line-height: 1.5; }
+        table.tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+        table.tbl th { background: var(--card2); padding: 7px 10px; text-align: left; font-size: 10px; font-weight: 700; color: var(--sub); text-transform: uppercase; letter-spacing: .6px; position: sticky; top: 0; }
+        table.tbl td { padding: 6px 10px; border-bottom: 1px solid var(--borde); }
+        table.tbl td.num { font-family: var(--mono); text-align: right; }
+        table.tbl th.num { text-align: right; }
+        tr.quemo td { background: rgba(255,77,94,.09); }
+        tr.paso td { background: rgba(35,224,127,.07); }
+        tr.omitido td { color: var(--mute); text-decoration: line-through; }
+        .badge { display: inline-block; padding: 1px 6px; border-radius: 3px; font-size: 10px; font-weight: 700; }
+        .b-long { background: rgba(35,224,127,.12); color: var(--verde); } .b-short { background: rgba(255,77,94,.12); color: var(--rojo); }
+
+        /* Detalle de cuenta */
+        #modal { position: fixed; inset: 0; background: rgba(0,0,0,.62); display: none; z-index: 50; padding: 28px; overflow-y: auto; }
+        #modal .hoja { max-width: 1100px; margin: 0 auto; background: var(--panel); border: 1px solid var(--borde2); border-radius: 12px; padding: 20px 22px; }
+        .cab-det { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 14px; }
+        .cab-det .k { font-size: 10.5px; color: var(--sub); text-transform: uppercase; letter-spacing: 1px; }
+        .cab-det .t { font-size: 17px; font-weight: 800; margin-top: 3px; }
+        .cab-det .r { font-size: 12px; color: var(--sub); margin-top: 3px; }
+        .cerrar { background: none; border: 1px solid var(--borde2); color: var(--sub); border-radius: 6px; width: 30px; height: 30px; cursor: pointer; font-size: 14px; }
+        .cerrar:hover { color: var(--txt); border-color: var(--txt); }
+        .msg-estado { border-radius: 9px; padding: 10px 13px; margin-bottom: 14px; font-size: 12.5px; line-height: 1.5; }
+        .msg-estado.ok { background: rgba(35,224,127,.08); border: 1px solid rgba(35,224,127,.35); color: #9cf3c4; }
+        .msg-estado.mal { background: rgba(255,77,94,.08); border: 1px solid rgba(255,77,94,.4); color: #ffb0b8; }
+        .msg-estado.info { background: rgba(31,111,255,.08); border: 1px solid rgba(31,111,255,.4); color: #b5ccff; }
+        .tabs { display: flex; gap: 6px; margin: 16px 0 10px; }
+        .tab { padding: 5px 12px; border-radius: 6px; font-size: 12px; cursor: pointer; border: 1px solid var(--borde2); background: transparent; color: var(--sub); }
+        .tab.on { background: var(--azul); border-color: var(--azul); color: #fff; }
+        .scroll-tbl { max-height: 420px; overflow-y: auto; border: 1px solid var(--borde); border-radius: 9px; }
+    </style>
+</head>
+<body>
+
+<div id="header">
+    <a id="link-volver" href="/acciones/backtest" class="back-link">← Backtest</a>
+    <h2 id="titulo">Simulación de fondeo</h2>
+    <span style="font-size:11px;color:var(--mute);margin-left:auto;">Trades del backtest → P&amp;L de futuros → reglas de challenge y funded</span>
+</div>
+
+<div id="main">
+    <div id="form-panel">
+        <div class="form-section">
+            <h3>Estrategia del backtest</h3>
+            <select id="sel-fuente" class="strat-select" style="width:100%;margin-bottom:6px;"></select>
+            <div class="form-row"><label for="g-dias">Días de historial</label><input id="g-dias" class="form-input" type="number" min="1" max="800" value="365"></div>
+            <div class="nota" id="nota-fuente"></div>
+        </div>
+
+        <div class="form-section">
+            <h3>Reglas guardadas</h3>
+            <div style="display:flex;gap:5px;margin-bottom:6px;">
+                <select id="reglas-select" class="strat-select"></select>
+                <button class="btn btn-sm" onclick="cargarReglas()">Cargar</button>
+            </div>
+            <div style="display:flex;gap:5px;align-items:center;">
+                <input type="text" id="reglas-nombre" class="strat-name-input" placeholder="Nombre (ej. FTC 50K 50%)" maxlength="100">
+                <button class="btn btn-sm btn-azul" onclick="guardarReglas()">Guardar</button>
+                <button class="btn btn-sm btn-rojo" onclick="eliminarReglas()">✕</button>
+            </div>
+            <div id="reglas-msg" class="strat-msg"></div>
+        </div>
+
+        <div id="campos-reglas"></div>
+
+        <button id="btn-run" class="btn btn-azul btn-run" onclick="simular()">▶ Simular cuenta fondeada</button>
+    </div>
+
+    <div id="results-panel">
+        <div class="titulo-sim">Simulación</div>
+        <div class="sub-sim">Cómo le iría a una estrategia del backtest en una cuenta fondeada: cada trade entra al challenge; si lo pasa se activa la funded y se retira apenas las reglas lo permiten; si se quema, se compra otro challenge.</div>
+        <div class="toolbar">
+            <button id="btn-excel" class="btn btn-azul" onclick="descargarExcel()" disabled>📊 Exportar Excel</button>
+            <button class="btn btn-rojo" onclick="reiniciar()">↺ Reiniciar simulación</button>
+        </div>
+        <div id="results">
+            <div class="placeholder">
+                <div style="font-size:36px;">🏦</div>
+                <div>Elegí una estrategia guardada del backtest, ajustá las reglas de la cuenta<br>y tocá <b>Simular cuenta fondeada</b>.</div>
+            </div>
+        </div>
+        <div class="seccion">Comparativa de estrategias <span class="extra">— se acumula con cada simulación</span>
+            <button class="btn btn-sm" style="margin-left:auto;" onclick="borrarComparativa()">Limpiar</button></div>
+        <div id="comparativa" class="lista"></div>
+    </div>
+</div>
+
+<div id="modal" onclick="if (event.target === this) cerrarDetalle()"><div class="hoja" id="detalle"></div></div>
+
+<script>
+const params = new URLSearchParams(location.search);
+const ACTIVO = (params.get('activo') || 'NASDAQ100').toUpperCase();
+const $ = id => document.getElementById(id);
+let DEF = null;                   // { reglas, tamano } por defecto del servidor
+let estrategiasGuardadas = [], reglasGuardadas = [], ultimo = null, catalogo = null;
+
+// ── Formato ──────────────────────────────────────────────────────────
+function escHtml(s) { return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+const usd = (v, dec = 0) => `$${Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec })}`;
+const usdS = (v, dec = 0) => `${v > 0 ? '+' : v < 0 ? '-' : ''}${usd(v, dec)}`;
+const pct = (v, d = 0) => v == null ? '—' : `${(v * 100).toFixed(d)}%`;
+const n1 = v => v == null ? '—' : (Math.round(v * 10) / 10).toLocaleString('es-AR');
+const cls = v => v > 0 ? 'pos' : v < 0 ? 'neg' : 'neu';
+function fTs(ts) { const d = new Date(ts - 3 * 3600000), p = n => String(n).padStart(2, '0'); return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`; }
+const fDia = d => d ? d.split('-').reverse().join('/') : '—';
+
+// ── Campos de reglas (todos editables) ───────────────────────────────
+// [clave, etiqueta, tipo, opciones|ayuda]. 'tamano.' = parámetros de contratos/costos.
+const GRUPOS = [
+    ['Cuenta', true, [
+        ['balance0', 'Cuenta ($)'], ['dd', 'Drawdown trailing ($)'],
+        ['trailing', 'Tipo de trailing', 'sel', [['eod', 'Cierre diario (EOD)'], ['intradia', 'Intradía (trade a trade)'], ['estatico', 'Estático (sin trailing)']]],
+        ['topePiso', 'Piso con tope en el balance inicial', 'chk'],
+        ['perdidaDiaria', 'Pérdida diaria máx. ($, 0 = no)'],
+        ['accionPerdidaDiaria', 'Al tocar la pérdida diaria', 'sel', [['pausar', 'Deja de operar ese día'], ['quemar', 'Quema la cuenta']]],
+        ['corteDia', 'Corte del día', 'sel', [['arg', 'Medianoche Argentina'], ['cme', '18:00 Nueva York (CME)']]],
+    ]],
+    ['Challenge', true, [
+        ['objetivo', 'Objetivo ($)'], ['costoChallenge', 'Costo cuenta ($)'],
+        ['consistencia', 'Consistencia % (0 = no)'], ['minDias', 'Mínimo de días operados'], ['maxDias', 'Máximo de días (0 = sin límite)'],
+    ]],
+    ['Funded y retiros', true, [
+        ['activacion', 'Activación funded ($)'], ['ddFunded', 'DD funded ($, 0 = igual)'],
+        ['diasGanadores', 'Días ganadores para retirar'], ['minDiaGanador', 'Día ganador si P&L > ($)'],
+        ['maxRetiros', 'Máximo de retiros'], ['porcRetiro', 'Retiro % de la ganancia no retirada'],
+        ['reparto', 'Reparto % (lo que cobrás)'], ['minRetiro', 'Retiro mínimo bruto ($)'],
+        ['consistenciaFunded', 'Consistencia funded % (0 = no)'],
+        ['trasUltimoRetiro', 'Después del último retiro', 'sel', [['nuevo', 'Cerrar y comprar challenge'], ['seguir', 'Seguir operando la funded']]],
+    ]],
+    ['Carrera', false, [
+        ['diaSiguiente', 'La cuenta nueva arranca al día siguiente', 'chk'],
+        ['paralelo', 'Cuentas en copy trading'], ['maxCuentas', 'Máximo de cuentas a simular'],
+    ]],
+    ['Contratos y costos', true, [
+        ['tamano.contrato', 'Contrato', 'contrato'], ['tamano.valorPunto', 'Valor del punto ($)'], ['tamano.contratos', 'Contratos (entrada inicial)'],
+        ['tamano.comision', 'Comisión por contrato i/v ($)'], ['tamano.slippageTicks', 'Slippage (ticks por lado)'],
+    ]],
+];
+const NOTAS = {
+    'Cuenta': 'EOD: el piso sube con el mejor <b>cierre diario</b> y la cuenta se quema en el trade que deja el balance por debajo (contra el piso de los días anteriores). Con tope, el piso no pasa del balance inicial.',
+    'Challenge': 'Pasa con ganancia ≥ objetivo y mejor día ≤ consistencia × ganancia (borde inclusivo). Al pasar no entran más trades.',
+    'Funded y retiros': 'Se retira al cierre del día en que se juntan los días ganadores: bruto = % × (ganancia − brutos ya retirados); el balance baja el bruto, el piso no baja y el contador vuelve a 0.',
+    'Carrera': 'Copy trading multiplica gasto y retiros (todas las cuentas reciben los mismos trades).',
+    'Contratos y costos': 'P&L = puntos × valor del punto × contratos − comisión − slippage. Las entradas agregadas (Press Winners) usan contratos × cantidad adicional / inicial. MNQ $2/pt · NQ $20/pt.',
+};
+const CONTRATOS = { MNQ: 2, NQ: 20, MES: 5, ES: 50, otro: null };
+
+function valorCampo(k, R, T) { return k.startsWith('tamano.') ? T[k.slice(7)] : R[k]; }
+function inputPara([k, lbl, tipo, op], R, T) {
+    const id = 'r-' + k.replace('.', '-');
+    if (tipo === 'chk') return `<input id="${id}" type="checkbox" class="form-check" ${R[k] ? 'checked' : ''}>`;
+    if (tipo === 'sel') return `<select id="${id}" class="form-select">${op.map(([v, l]) => `<option value="${v}" ${R[k] === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+    if (tipo === 'contrato') {
+        const actual = Object.keys(CONTRATOS).find(c => CONTRATOS[c] === T.valorPunto) || 'otro';
+        return `<select id="${id}" class="form-select" style="width:90px;" onchange="cambiarContrato()">${Object.keys(CONTRATOS).map(c => `<option ${c === actual ? 'selected' : ''}>${c}</option>`).join('')}</select>`;
+    }
+    return `<input id="${id}" type="number" class="form-input" step="any" min="0" value="${valorCampo(k, R, T)}">`;
+}
+function renderCampos(R, T) {
+    $('campos-reglas').innerHTML = GRUPOS.map(([titulo, abierto, campos]) => `
+        <details class="grupo" ${abierto ? 'open' : ''}><summary>${titulo}</summary>
+            ${campos.map(c => `<div class="form-row"><label for="r-${c[0].replace('.', '-')}">${c[1]}</label>${inputPara(c, R, T)}</div>`).join('')}
+            <div class="nota">${NOTAS[titulo] || ''}</div>
+        </details>`).join('');
+}
+function cambiarContrato() { const v = CONTRATOS[$('r-tamano-contrato').value]; if (v) $('r-tamano-valorPunto').value = v; }
+function leerReglas() {
+    const R = {}, T = {};
+    for (const [, , campos] of GRUPOS) for (const [k, , tipo] of campos) {
+        if (tipo === 'contrato') continue;
+        const el = $('r-' + k.replace('.', '-'));
+        const v = tipo === 'chk' ? el.checked : tipo === 'sel' ? el.value : Number(el.value);
+        if (k.startsWith('tamano.')) T[k.slice(7)] = v; else R[k] = v;
+    }
+    return { reglas: R, tamano: T };
+}
+
+// Presets fijos (sin servidor): los relevados de Funded Traders Club.
+const PRESETS = {
+    'preset:ftc50': ['FTC 50K · consistencia 50%', {}],
+    'preset:ftc40': ['FTC 50K · consistencia 40%', { consistencia: 40 }],
+};
+
+// ── Reglas guardadas en el servidor ──────────────────────────────────
+function msgReglas(t, tipo) { const el = $('reglas-msg'); el.textContent = t; el.className = 'strat-msg ' + tipo; }
+async function refrescarReglas(seleccionar) {
+    try {
+        const r = await fetch('/api/acciones/fondeo/reglas', { credentials: 'same-origin' });
+        reglasGuardadas = r.ok ? await r.json() : [];
+    } catch (_) { reglasGuardadas = []; }
+    const propias = reglasGuardadas.map((e, i) => [e, i]).filter(([e]) => e.es_propia);
+    const ajenas = reglasGuardadas.map((e, i) => [e, i]).filter(([e]) => !e.es_propia);
+    let html = '<optgroup label="Predefinidas">' + Object.entries(PRESETS).map(([k, [n]]) => `<option value="${k}">${n}</option>`).join('') + '</optgroup>';
+    if (propias.length) html += '<optgroup label="Tuyas">' + propias.map(([e, i]) => `<option value="${i}">${escHtml(e.nombre)}</option>`).join('') + '</optgroup>';
+    if (ajenas.length) html += '<optgroup label="De otros usuarios">' + ajenas.map(([e, i]) => `<option value="${i}">${escHtml(e.nombre)} · ${escHtml(e.propietario)} 🔒</option>`).join('') + '</optgroup>';
+    $('reglas-select').innerHTML = html;
+    if (seleccionar != null) { const i = reglasGuardadas.findIndex(e => e.es_propia && e.nombre === seleccionar); if (i >= 0) $('reglas-select').value = String(i); }
+}
+function cargarReglas() {
+    const v = $('reglas-select').value;
+    if (PRESETS[v]) {
+        renderCampos({ ...DEF.reglas, ...PRESETS[v][1] }, DEF.tamano);
+        $('reglas-nombre').value = '';
+        guardarLocal();
+        return msgReglas(`"${PRESETS[v][0]}" cargadas`, 'ok');
+    }
+    const e = reglasGuardadas[parseInt(v, 10)];
+    if (!e) return msgReglas('Elegí un juego de reglas', 'err');
+    renderCampos({ ...DEF.reglas, ...(e.reglas.reglas || {}) }, { ...DEF.tamano, ...(e.reglas.tamano || {}) });
+    $('reglas-nombre').value = e.nombre;
+    guardarLocal();
+    msgReglas(e.es_propia ? `"${e.nombre}" cargadas` : `"${e.nombre}" de ${e.propietario} (solo lectura — Guardar crea tu copia)`, 'ok');
+}
+async function guardarReglas() {
+    const nombre = $('reglas-nombre').value.trim();
+    if (!nombre) return msgReglas('Poné un nombre para guardar', 'err');
+    if (reglasGuardadas.find(e => e.es_propia && e.nombre === nombre) && !confirm(`Ya tenés reglas "${nombre}". ¿Reemplazarlas?`)) return;
+    try {
+        const r = await fetch('/api/acciones/fondeo/reglas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ nombre, reglas: leerReglas() }) });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+        await refrescarReglas(nombre);
+        guardarLocal();
+        msgReglas(`"${nombre}" guardadas`, 'ok');
+    } catch (e) { msgReglas('Error: ' + e.message, 'err'); }
+}
+async function eliminarReglas() {
+    const e = reglasGuardadas[parseInt($('reglas-select').value, 10)];
+    if (!e || !e.es_propia) return msgReglas('Elegí un juego de reglas tuyo', 'err');
+    if (!confirm(`¿Eliminar las reglas "${e.nombre}"?`)) return;
+    try {
+        const r = await fetch(`/api/acciones/fondeo/reglas/${encodeURIComponent(e.nombre)}`, { method: 'DELETE', credentials: 'same-origin' });
+        if (!r.ok) throw new Error((await r.json()).error || `HTTP ${r.status}`);
+        await refrescarReglas();
+        msgReglas(`"${e.nombre}" eliminadas`, 'ok');
+    } catch (err) { msgReglas('Error: ' + err.message, 'err'); }
+}
+
+// ── Estrategia de origen ─────────────────────────────────────────────
+function backtestLocal() { try { return JSON.parse(localStorage.getItem('accionesBacktestForm') || 'null'); } catch (_) { return null; } }
+const nomEst = id => id === 'nq_ema' ? 'EMA + DI + Pivot' : id === 'nq_sweep' ? 'Sweep Reversal' : id;
+async function cargarFuentes() {
+    try {
+        const r = await fetch('/api/acciones/estrategias-guardadas', { credentials: 'same-origin' });
+        estrategiasGuardadas = r.ok ? await r.json() : [];
+    } catch (_) { estrategiasGuardadas = []; }
+    const loc = backtestLocal();
+    let html = loc && loc.estrategia ? `<option value="local">Última configuración del backtest · ${nomEst(loc.estrategia)}</option>` : '';
+    const propias = estrategiasGuardadas.map((e, i) => [e, i]).filter(([e]) => e.es_propia);
+    const ajenas = estrategiasGuardadas.map((e, i) => [e, i]).filter(([e]) => !e.es_propia);
+    if (propias.length) html += '<optgroup label="Tus estrategias">' + propias.map(([e, i]) => `<option value="${i}">${escHtml(e.nombre)} · ${nomEst(e.params.estrategia)}</option>`).join('') + '</optgroup>';
+    if (ajenas.length) html += '<optgroup label="De otros usuarios">' + ajenas.map(([e, i]) => `<option value="${i}">${escHtml(e.nombre)} · ${escHtml(e.propietario)}</option>`).join('') + '</optgroup>';
+    if (catalogo) html += '<optgroup label="Como el código (defaults)">' + catalogo.estrategias.map(e => `<option value="def:${e.id}">${escHtml(e.nombre)}</option>`).join('') + '</optgroup>';
+    $('sel-fuente').innerHTML = html;
+}
+function fuenteSeleccionada() {
+    const v = $('sel-fuente').value;
+    if (v === 'local') { const f = backtestLocal(); return f && { nombre: f.guardada || `Backtest · ${nomEst(f.estrategia)}`, form: f }; }
+    if (v && v.startsWith('def:')) { const id = v.slice(4); return { nombre: `${nomEst(id)} (defaults)`, form: { estrategia: id, valores: {}, general: {} } }; }
+    const e = estrategiasGuardadas[parseInt(v, 10)];
+    return e && { nombre: e.nombre, form: e.params };
+}
+function onFuente() {
+    const f = fuenteSeleccionada();
+    if (!f) return;
+    const dias = f.form.general && f.form.general['g-dias'];
+    if (dias) $('g-dias').value = dias;
+    $('nota-fuente').innerHTML = `Usa los parámetros de entrada/salida de la estrategia; capital, tamaño y comisiones del backtest se reemplazan por contratos de futuros (abajo).`;
+}
+
+// ── Persistencia local del formulario ────────────────────────────────
+function guardarLocal() {
+    try { localStorage.setItem('accionesFondeoForm', JSON.stringify({ ...leerReglas(), fuente: $('sel-fuente').value, dias: $('g-dias').value, nombreReglas: $('reglas-nombre').value })); } catch (_) {}
+}
+
+// ── Simulación ───────────────────────────────────────────────────────
+async function simular() {
+    const f = fuenteSeleccionada();
+    if (!f) return alert('Elegí una estrategia del backtest.');
+    const { reglas, tamano } = leerReglas();
+    guardarLocal();
+    const body = { activo: ACTIVO, estrategia: f.form.estrategia, params: f.form.valores || {}, lookbackDays: Number($('g-dias').value), reglas, tamano };
+    const btn = $('btn-run');
+    btn.disabled = true; btn.textContent = '⏳ Corriendo backtest y simulación…';
+    $('results').innerHTML = '<div class="loading-msg">Corriendo el backtest sobre velas de 1 minuto y pasando los trades por las reglas…</div>';
+    try {
+        const r = await fetch('/api/acciones/fondeo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(body) });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+        ultimo = { ...d, nombre: f.nombre, nombreReglas: $('reglas-nombre').value.trim() || etiquetaReglas(d.reglas, d.tamano) };
+        render();
+        agregarComparativa();
+    } catch (e) {
+        $('results').innerHTML = `<div class="loading-msg neg">Error: ${escHtml(e.message)}</div>`;
+    } finally {
+        btn.disabled = false; btn.textContent = '▶ Simular cuenta fondeada';
+    }
+}
+function etiquetaReglas(R, T) {
+    const c = Object.keys(CONTRATOS).find(k => CONTRATOS[k] === T.valorPunto) || `$${T.valorPunto}/pt`;
+    return `${R.balance0 / 1000}K · obj ${usd(R.objetivo)} · DD ${usd(R.dd)} · ${R.consistencia ? R.consistencia + '%' : 'sin consist.'} · ${T.contratos} ${c}`;
+}
+function reiniciar() {
+    ultimo = null; $('btn-excel').disabled = true;
+    $('results').innerHTML = '<div class="placeholder"><div style="font-size:36px;">🏦</div><div>Simulación reiniciada.</div></div>';
+}
+
+function estadoHtml(c) {
+    return {
+        activa: '<span class="estado azul">● ACTIVA</span>', pasada: '<span class="estado pos">✓ PASADA</span>',
+        quemada: '<span class="estado neg">🔥 QUEMADA</span>', vencida: '<span class="estado amb">⌛ VENCIDA</span>',
+        completada: '<span class="estado pos">💵 COMPLETADA</span>',
+    }[c.estado];
+}
+function tarjetaCuenta(c, idx) {
+    const R = ultimo.reglas, b0 = R.balance0, pnl = c.balance - b0 + c.brutoRetirado;
+    const colBal = c.estado === 'quemada' ? 'neg' : c.balance >= b0 ? 'pos' : 'neu';
+    const margen = c.balance - c.piso;
+    const periodo = c.desdeTs ? `${fTs(c.desdeTs).slice(0, 10)} → ${fTs(c.hastaTs).slice(0, 10)}` : 'sin trades';
+    let lineas, barra;
+    if (c.tipo === 'challenge') {
+        const prog = Math.max(0, Math.min(1, c.ganancia / R.objetivo));
+        lineas = `<div class="lin">Piso: ${usd(c.piso)} · margen <span class="${margen < R.dd * 0.25 ? 'neg' : ''}">${usd(margen)}</span></div>
+            <div class="lin">${c.estado === 'pasada' ? `Objetivo alcanzado ✓ · consistencia ${c.consistenciaPct != null ? c.consistenciaPct.toFixed(1) + '%' : '—'}` : `Objetivo: ${c.faltaObjetivo > 0 ? 'faltan ' + usd(c.faltaObjetivo) : 'alcanzado, falta consistencia'}`}</div>`;
+        barra = `<div class="barra"><div style="width:${prog * 100}%;background:${c.estado === 'quemada' ? 'var(--rojo)' : 'var(--verde)'}"></div></div>`;
+    } else {
+        lineas = `<div class="lin">Piso: ${usd(c.piso)} · margen <span class="${margen < c.dd * 0.25 ? 'neg' : ''}">${usd(margen)}</span></div>
+            <div class="lin">Días ganadores: ${c.diasGanadores}/${R.diasGanadores} · <span class="pos">retirado ${usd(c.netoRetirado)}</span> · ${c.retiros.length}/${R.maxRetiros} retiros</div>`;
+        barra = `<div class="barra"><div style="width:${Math.min(1, c.retiros.length / R.maxRetiros) * 100}%;background:var(--azul)"></div></div>`;
+    }
+    return `<div class="cuenta" onclick="abrirDetalle(${idx})">
+        <div class="top"><span>${c.tipo === 'challenge' ? 'Challenge' : 'Funded'} · intento ${c.intento}</span>${estadoHtml(c)}</div>
+        <div class="fila"><span class="bal ${colBal}">${usd(c.balance)}</span><span class="pnl ${cls(pnl)}">${usdS(pnl)}</span></div>
+        ${lineas}${barra}
+        <div class="meta">${c.diasOperados} día(s) · ${c.trades} trade(s) · ${periodo}</div>
+    </div>`;
+}
+
+function render() {
+    const { kpis: k, cuentas, reglas: R, arranques, resumenTrades: rt, warnings, backtest } = ultimo;
+    $('btn-excel').disabled = false;
+    const avisos = [...(warnings || [])];
+    if (k.truncada) avisos.push(`Se cortó la carrera en ${R.maxCuentas} cuentas (máximo configurado).`);
+    const avisosHtml = avisos.length ? `<div class="aviso">${avisos.map(w => '• ' + escHtml(w)).join('<br>')}</div>` : '';
+    const x = k.paralelo > 1 ? ` · ×${k.paralelo} en copy` : '';
+    const kpis = `<div class="kpis">
+        <div class="kpi"><div class="lbl">Gasto en cuentas</div><span class="ico">💸</span><div class="val neu">${usd(k.gasto)}</div><div class="det">${k.cuentasCreadas} cuenta(s) creadas${x}</div></div>
+        <div class="kpi"><div class="lbl">Retiros</div><span class="ico">💵</span><div class="val pos">${usd(k.retiros)}</div><div class="det">${k.cantRetiros} retiro(s) de ${k.funded} funded</div></div>
+        <div class="kpi"><div class="lbl">Funded</div><span class="ico">🎯</span><div class="val azul">${k.funded}</div><div class="det">${k.fundedConRetiro} con al menos un retiro</div></div>
+        <div class="kpi"><div class="lbl">ROI</div><span class="ico">📈</span><div class="val ${cls(k.roi)}">${usdS(k.roi)}</div><div class="det">retiros − gasto</div></div>
+        <div class="kpi"><div class="lbl">Quemadas</div><span class="ico">🔥</span><div class="val neg">${k.quemadas}</div><div class="det">${k.quemadasChallenge} challenge · ${k.quemadasFunded} funded${k.vencidas ? ` · ${k.vencidas} vencidas` : ''}</div></div>
+        <div class="kpi"><div class="lbl">Challenges pasados</div><span class="ico">🏆</span><div class="val azul">${k.challengesPasados}</div><div class="det">de ${k.challenges} intento(s)</div></div>
+    </div>`;
+
+    // Bloques: un intento = challenge + su funded.
+    const bloques = [];
+    cuentas.forEach((c, i) => {
+        if (c.tipo === 'challenge') bloques.push({ ch: [c, i] });
+        else bloques[bloques.length - 1].fu = [c, i];
+    });
+    const htmlBloques = bloques.map(b => `<div class="bloque">${tarjetaCuenta(...b.ch)}${b.fu ? tarjetaCuenta(...b.fu)
+        : `<div class="cuenta vacia"><div class="top"><span>Funded · intento ${b.ch[0].intento}</span></div><div style="margin-top:8px;">${b.ch[0].estado === 'activa' ? 'Pasá el challenge para desbloquear la funded.' : b.ch[0].estado === 'vencida' ? 'El challenge venció: no se desbloquea.' : 'El challenge se quemó: no se desbloquea.'}</div></div>`}</div>`).join('');
+
+    const cab = `<div class="seccion">${escHtml(ultimo.nombre)} <span class="extra">${escHtml(ultimo.estrategia.nombre)} · ${rt.trades} trades en ${rt.dias} días · P&amp;L futuros ${usdS(rt.pnlTotal)} (costos ${usd(rt.costos)}) · win rate ${backtest.winRate.toFixed(1)}% · mejor día ${usdS(rt.mejorDia)} · peor día ${usdS(rt.peorDia)}</span></div>`;
+
+    $('results').innerHTML = avisosHtml + cab + kpis
+        + `<div class="seccion">Carrera de cuentas <span class="extra">— cada bloque es un intento: el challenge y, si pasó, su funded. Click para ver el detalle.</span></div>`
+        + (bloques.length ? `<div class="bloques">${htmlBloques}</div>` : '<div class="caja">Sin trades en el período.</div>')
+        + `<div class="seccion">Caja acumulada <span class="extra">— retiros cobrados − gasto en cuentas, en el tiempo</span></div><div class="caja">${svgCaja()}</div>`
+        + htmlArranques(arranques, R);
+}
+
+// Curva de caja: cada compra de cuenta resta, cada retiro suma.
+function svgCaja() {
+    const R = ultimo.reglas, x = ultimo.kpis.paralelo, ev = [];
+    ultimo.cuentas.forEach(c => {
+        const ts = c.desdeTs || (ultimo.cuentas.find(o => o.hastaTs) || {}).hastaTs;
+        if (!ts) return;
+        const costo = c.tipo === 'challenge' ? R.costoChallenge : R.activacion;
+        if (costo) ev.push({ ts, v: -costo * x });
+        c.retiros.forEach(r => ev.push({ ts: Date.parse(r.dia + 'T23:00:00Z'), v: r.neto * x }));
+    });
+    if (!ev.length) return '<div class="nota">Sin movimientos.</div>';
+    ev.sort((a, b) => a.ts - b.ts);
+    let acc = 0; const pts = ev.map(e => ({ ts: e.ts, v: (acc += e.v) }));
+    pts.unshift({ ts: pts[0].ts - 1, v: 0 });
+    const W = 1000, H = 190, P = 34;
+    const t0 = pts[0].ts, t1 = pts[pts.length - 1].ts || t0 + 1;
+    const vs = pts.map(p => p.v), mn = Math.min(0, ...vs), mx = Math.max(0, ...vs), rg = mx - mn || 1;
+    const X = t => P + (t - t0) / ((t1 - t0) || 1) * (W - P - 8), Y = v => 8 + (mx - v) / rg * (H - 26);
+    let d = `M${X(pts[0].ts)},${Y(0)}`;
+    pts.forEach(p => { d += ` H${X(p.ts).toFixed(1)} V${Y(p.v).toFixed(1)}`; });
+    const fin = pts[pts.length - 1].v;
+    return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:190px;">
+        <line x1="${P}" x2="${W - 8}" y1="${Y(0)}" y2="${Y(0)}" stroke="#313844" stroke-dasharray="4 4"/>
+        <text x="${P - 6}" y="${Y(mx) + 4}" fill="#6b7480" font-size="11" text-anchor="end">${mx ? usdS(mx) : ''}</text>
+        <text x="${P - 6}" y="${Y(mn) + 4}" fill="#6b7480" font-size="11" text-anchor="end">${mn ? usdS(mn) : ''}</text>
+        <path d="${d}" fill="none" stroke="${fin >= 0 ? '#23e07f' : '#ff4d5e'}" stroke-width="2"/>
+        <text x="${P}" y="${H - 2}" fill="#6b7480" font-size="11">${fTs(t0).slice(0, 10)}</text>
+        <text x="${W - 8}" y="${H - 2}" fill="#6b7480" font-size="11" text-anchor="end">${fTs(t1).slice(0, 10)} · ${usdS(fin)}</text>
+    </svg>`;
+}
+
+function htmlArranques(a, R) {
+    const s = a.resumen;
+    const color = f => f.estado === 'pasada' ? (f.funded && f.funded.retiros > 0 ? '#23e07f' : '#1f9e5c') : f.estado === 'quemada' ? '#ff4d5e' : f.estado === 'vencida' ? '#f5b041' : '#3a414c';
+    const titulo = f => `${fDia(f.dia)}: challenge ${f.estado} en ${f.dias} día(s)` + (f.funded ? ` → funded ${f.funded.estado}, ${f.funded.retiros} retiro(s) ${usd(f.funded.neto)}` : '');
+    return `<div class="seccion">Análisis de arranques <span class="extra">— un challenge empezando en cada día del período (${s.arranques} arranques), con las mismas reglas</span></div>
+    <div class="grid-stats">
+        <div class="mini"><div class="lbl">Pass rate</div><div class="val ${s.passRate >= .5 ? 'pos' : s.passRate >= .3 ? 'amb' : 'neg'}">${pct(s.passRate, 1)}</div><div class="det">${s.pasados} pasados · ${s.quemados} quemados${s.vencidos ? ` · ${s.vencidos} vencidos` : ''} · ${s.enCurso} sin terminar</div></div>
+        <div class="mini"><div class="lbl">Días para pasar</div><div class="val neu">${n1(s.diasParaPasar.mediana)}</div><div class="det">mediana · promedio ${n1(s.diasParaPasar.promedio)} · máx ${s.diasParaPasar.max ?? '—'}</div></div>
+        <div class="mini"><div class="lbl">Días hasta quemar</div><div class="val neu">${n1(s.diasParaQuemar.mediana)}</div><div class="det">mediana · promedio ${n1(s.diasParaQuemar.promedio)}</div></div>
+        <div class="mini"><div class="lbl">Funded con 1er retiro</div><div class="val ${s.tasaPrimerRetiro >= .5 ? 'pos' : 'amb'}">${pct(s.tasaPrimerRetiro, 1)}</div><div class="det">${s.fundedConRetiro} de ${s.funded} · ${s.fundedQuemadasSinRetiro} quemadas sin cobrar</div></div>
+        <div class="mini"><div class="lbl">Cobrado por funded</div><div class="val pos">${s.netoPromedioFunded != null ? usd(s.netoPromedioFunded) : '—'}</div><div class="det">promedio · ${n1(s.retirosPromedio)} retiros</div></div>
+        <div class="mini"><div class="lbl">Costo real por funded</div><div class="val neu">${s.costoPorFunded != null ? usd(s.costoPorFunded) : '—'}</div><div class="det">costo ÷ pass rate${R.activacion ? ' + activación' : ''}</div></div>
+        <div class="mini"><div class="lbl">EV por intento</div><div class="val ${cls(s.evPorIntento || 0)}">${s.evPorIntento != null ? usdS(s.evPorIntento) : '—'}</div><div class="det">pass × cobrado − costo</div></div>
+    </div>
+    <div class="caja"><div class="tira">${a.filas.map(f => `<span style="background:${color(f)}" title="${escHtml(titulo(f))}"></span>`).join('')}</div>
+        <div class="leyenda"><span><i style="background:#23e07f"></i>pasó y la funded cobró</span><span><i style="background:#1f9e5c"></i>pasó, funded sin cobrar</span><span><i style="background:#ff4d5e"></i>se quemó</span><span><i style="background:#f5b041"></i>venció</span><span><i style="background:#3a414c"></i>no terminó (fin de datos)</span></div>
+        <div class="nota" style="margin-top:8px;">Cada cuadrado es un día de inicio (pasá el mouse para ver el resultado). Las funded que llegan al final de los datos sin quemarse cuentan con lo cobrado hasta ahí.</div></div>`;
+}
+
+// ── Detalle de una cuenta ────────────────────────────────────────────
+let tabDetalle = 'trades', cuentaDetalle = null;
+function abrirDetalle(i) { cuentaDetalle = i; tabDetalle = 'trades'; renderDetalle(); $('modal').style.display = 'block'; }
+function cerrarDetalle() { $('modal').style.display = 'none'; }
+document.addEventListener('keydown', e => { if (e.key === 'Escape') cerrarDetalle(); });
+function renderDetalle() {
+    const c = ultimo.cuentas[cuentaDetalle], R = ultimo.reglas, b0 = R.balance0;
+    const pnl = c.balance - b0 + c.brutoRetirado, margen = c.balance - c.piso;
+    const reglasTxt = c.tipo === 'challenge'
+        ? `Objetivo ${usd(R.objetivo)} · consistencia ${R.consistencia ? R.consistencia + '%' : 'no'} · trailing ${usd(c.dd)} (${R.trailing === 'eod' ? 'cierre diario' : R.trailing})${R.minDias ? ` · mínimo ${R.minDias} días` : ''}${R.perdidaDiaria ? ` · pérdida diaria ${usd(R.perdidaDiaria)}` : ''}`
+        : `Trailing ${usd(c.dd)} · retiro (máx. ${R.maxRetiros}) con ${R.diasGanadores} días en verde · ${R.porcRetiro}% de la ganancia no retirada · reparto ${R.reparto}%`;
+    let msg = '';
+    if (c.estado === 'quemada') msg = `<div class="msg-estado mal">🔥 Quemada — ${escHtml(c.motivo)}. ${c.tipo === 'funded' && c.netoRetirado ? `Lo cobrado (${usd(c.netoRetirado, 2)}) no se pierde.` : ''}</div>`;
+    else if (c.estado === 'pasada') msg = `<div class="msg-estado ok">✓ Pasada en ${c.diasOperados} día(s) — se activa la funded.</div>`;
+    else if (c.estado === 'vencida') msg = `<div class="msg-estado mal">⌛ ${escHtml(c.motivo)}.</div>`;
+    else if (c.estado === 'completada') msg = `<div class="msg-estado ok">💵 ${escHtml(c.motivo)} — se cierra y se compra otro challenge.</div>`;
+    else if (c.tipo === 'challenge' && c.faltaObjetivo === 0 && c.gananciaParaConsistencia) msg = `<div class="msg-estado info">🎯 Objetivo alcanzado, pero la consistencia del ${R.consistencia}% todavía no se cumple: con el mejor día de ${usd(c.mejorDia)} el challenge pasa con un beneficio total de ${usd(c.gananciaParaConsistencia)}.</div>`;
+    else msg = `<div class="msg-estado info">● Activa al final de los datos.</div>`;
+
+    const cards = c.tipo === 'challenge' ? `
+        <div class="mini"><div class="lbl">Balance</div><div class="val ${cls(pnl)}">${usd(c.balance)}</div><div class="det ${cls(pnl)}">${usdS(pnl)}</div></div>
+        <div class="mini"><div class="lbl">Piso trailing</div><div class="val neu">${usd(c.piso)}</div><div class="det">Margen ${usd(margen)}</div></div>
+        <div class="mini"><div class="lbl">Objetivo</div><div class="val neu">${usd(R.objetivo)}</div><div class="det">${c.faltaObjetivo > 0 ? 'Faltan ' + usd(c.faltaObjetivo) : 'Alcanzado ✓'}</div></div>
+        <div class="mini"><div class="lbl">Consistencia ${R.consistencia || '—'}%</div><div class="val ${R.consistencia && c.consistenciaPct > R.consistencia ? 'neg' : 'neu'}">${c.consistenciaPct != null ? c.consistenciaPct.toFixed(1) + '%' : '—'}</div><div class="det">mejor día ${usd(c.mejorDia)} ÷ ganancia ${usd(Math.max(0, c.ganancia))}</div></div>`
+        : `
+        <div class="mini"><div class="lbl">Balance</div><div class="val ${cls(c.balance - b0)}">${usd(c.balance)}</div><div class="det ${cls(pnl)}">P&amp;L ${usdS(pnl)}</div></div>
+        <div class="mini"><div class="lbl">Piso trailing</div><div class="val neu">${usd(c.piso)}</div><div class="det">Margen ${usd(margen)}</div></div>
+        <div class="mini"><div class="lbl">Retirado</div><div class="val pos">${usd(c.netoRetirado, 2)}</div><div class="det">${c.diasGanadores}/${R.diasGanadores} días ganadores · ${c.retiros.length}/${R.maxRetiros} retiros</div></div>
+        <div class="mini"><div class="lbl">Días operados</div><div class="val neu">${c.diasOperados}</div><div class="det">Mejor día ${usdS(c.mejorDia)}</div></div>`;
+
+    const tabs = ['trades', 'dias', ...(c.tipo === 'funded' ? ['retiros'] : [])];
+    const lblTab = { trades: `Trades (${c.ops.length})`, dias: `Días (${c.dias.length})`, retiros: `Retiros (${c.retiros.length})` };
+    let tabla = '';
+    if (tabDetalle === 'trades') tabla = `<table class="tbl"><thead><tr><th>Fecha (ARG)</th><th>Dir</th><th>Salida</th><th class="num">Puntos</th><th class="num">Contr.</th><th class="num">P&amp;L</th><th class="num">Balance</th><th class="num">Piso</th><th></th></tr></thead><tbody>
+        ${c.ops.map(o => `<tr class="${o.quemo ? 'quemo' : o.paso ? 'paso' : o.omitido ? 'omitido' : ''}"><td>${fTs(o.ts)}</td><td><span class="badge ${o.type === 'Long' ? 'b-long' : 'b-short'}">${o.type}</span></td><td>${escHtml(o.reason)}${o.agregado ? ' +add' : ''}</td>
+            <td class="num ${cls(o.puntos)}">${o.puntos.toFixed(2)}</td><td class="num">${o.contratos}</td><td class="num ${cls(o.pnl)}">${usdS(o.pnl, 2)}</td><td class="num">${usd(o.balance, 2)}</td><td class="num">${usd(o.piso)}</td>
+            <td style="font-size:11px;">${o.quemo ? '<span class="neg">quemó la cuenta</span>' : o.paso ? '<span class="pos">pasó el challenge</span>' : o.omitido ? 'pérdida diaria: no se opera' : ''}</td></tr>`).join('')}</tbody></table>`;
+    else if (tabDetalle === 'dias') tabla = `<table class="tbl"><thead><tr><th>Día</th><th class="num">Trades</th><th class="num">P&amp;L del día</th><th class="num">Cierre</th>${c.tipo === 'funded' ? '<th>Ganador</th>' : ''}</tr></thead><tbody>
+        ${c.dias.map(d => `<tr><td>${fDia(d.dia)}</td><td class="num">${d.trades}</td><td class="num ${cls(d.pnl)}">${usdS(d.pnl, 2)}</td><td class="num">${usd(d.cierre, 2)}</td>${c.tipo === 'funded' ? `<td>${d.ganador ? '<span class="pos">✓</span>' : ''}</td>` : ''}</tr>`).join('')}</tbody></table>`;
+    else tabla = c.retiros.length ? `<table class="tbl"><thead><tr><th>#</th><th>Fecha</th><th class="num">Bruto</th><th class="num">Reparto</th><th class="num">Cobrado</th><th class="num">Balance después</th></tr></thead><tbody>
+        ${c.retiros.map(r => `<tr><td>${r.n}</td><td>${fDia(r.dia)}</td><td class="num">${usd(r.bruto, 2)}</td><td class="num">${R.reparto}%</td><td class="num pos">${usd(r.neto, 2)}</td><td class="num">${usd(r.balance, 2)}</td></tr>`).join('')}</tbody></table>` : '<div style="padding:14px;color:var(--sub);">Sin retiros.</div>';
+
+    $('detalle').innerHTML = `
+        <div class="cab-det"><div>
+            <div class="k">Simulación · ${c.tipo === 'challenge' ? 'Challenge' : 'Funded'} · intento ${c.intento}</div>
+            <div class="t">${usd(b0)} · ${escHtml(ultimo.nombre)} ${estadoHtml(c)}</div>
+            <div class="r">${reglasTxt}</div>
+        </div><button class="cerrar" onclick="cerrarDetalle()">✕</button></div>
+        ${msg}
+        <div class="grid-stats" style="grid-template-columns:repeat(4,1fr);">${cards}</div>
+        <div class="caja" style="margin:4px 0 0;">${svgCuenta(c)}</div>
+        <div class="tabs">${tabs.map(t => `<button class="tab ${t === tabDetalle ? 'on' : ''}" onclick="tabDetalle='${t}';renderDetalle()">${lblTab[t]}</button>`).join('')}</div>
+        <div class="scroll-tbl">${tabla}</div>`;
+}
+// Balance trade a trade con el piso vigente (escalonado).
+function svgCuenta(c) {
+    const R = ultimo.reglas, ops = c.ops.filter(o => !o.omitido);
+    if (!ops.length) return '<div class="nota">Sin trades.</div>';
+    const pts = [{ b: R.balance0, p: R.balance0 - c.dd }, ...ops.map(o => ({ b: o.balance, p: o.piso }))];
+    const W = 1000, H = 200, P = 54;
+    const vals = pts.flatMap(x => [x.b, x.p]).concat(c.tipo === 'challenge' ? [R.balance0 + R.objetivo] : []);
+    const mn = Math.min(...vals), mx = Math.max(...vals), rg = mx - mn || 1;
+    const X = i => P + i / (pts.length - 1 || 1) * (W - P - 8), Y = v => 8 + (mx - v) / rg * (H - 22);
+    const linea = k => pts.map((x, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(x[k]).toFixed(1)}`).join(' ');
+    const obj = c.tipo === 'challenge' ? `<line x1="${P}" x2="${W - 8}" y1="${Y(R.balance0 + R.objetivo)}" y2="${Y(R.balance0 + R.objetivo)}" stroke="#1f6fff" stroke-dasharray="5 4"/><text x="${W - 10}" y="${Y(R.balance0 + R.objetivo) - 4}" fill="#3b82ff" font-size="11" text-anchor="end">objetivo</text>` : '';
+    return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:200px;">
+        ${obj}
+        <path d="${linea('p')}" fill="none" stroke="#ff4d5e" stroke-width="1.5" stroke-dasharray="3 3"/>
+        <path d="${linea('b')}" fill="none" stroke="${c.estado === 'quemada' ? '#ff4d5e' : '#23e07f'}" stroke-width="2"/>
+        <text x="${P - 6}" y="${Y(mx) + 4}" fill="#6b7480" font-size="11" text-anchor="end">${usd(mx)}</text>
+        <text x="${P - 6}" y="${Y(mn) + 4}" fill="#6b7480" font-size="11" text-anchor="end">${usd(mn)}</text>
+        <text x="${P}" y="${H - 1}" fill="#6b7480" font-size="11">balance (verde) · piso (rojo punteado) · ${ops.length} trades</text>
+    </svg>`;
+}
+
+// ── Comparativa (en este navegador) ──────────────────────────────────
+function leerComparativa() { try { return JSON.parse(localStorage.getItem('accionesFondeoComparativa') || '[]'); } catch (_) { return []; } }
+function agregarComparativa() {
+    const k = ultimo.kpis, s = ultimo.arranques.resumen;
+    const clave = `${ultimo.nombre} · ${ultimo.nombreReglas} · ${$('g-dias').value}d`;
+    const lista = leerComparativa().filter(x => x.clave !== clave);
+    lista.unshift({ clave, cuentas: k.challenges + k.funded, quemadas: k.quemadas, pasados: k.challengesPasados, roi: k.roi, passRate: s.passRate, retiros: k.retiros });
+    localStorage.setItem('accionesFondeoComparativa', JSON.stringify(lista.slice(0, 30)));
+    renderComparativa();
+}
+function renderComparativa() {
+    const l = leerComparativa();
+    $('comparativa').innerHTML = l.length ? l.map(x => `<div class="item"><span>${escHtml(x.clave)}</span>
+        <span class="der">${x.cuentas} cuenta(s) · <span class="neg">${x.quemadas} 🔥</span> · <span class="pos">${x.pasados} ✓</span> · pass ${pct(x.passRate)} · ROI <span class="${cls(x.roi)}">${usdS(x.roi)}</span></span></div>`).join('')
+        : '<div class="item" style="color:var(--mute);">Todavía no hay simulaciones.</div>';
+}
+function borrarComparativa() { localStorage.removeItem('accionesFondeoComparativa'); renderComparativa(); }
+
+// ── Excel ────────────────────────────────────────────────────────────
+function cargarSheetJS() {
+    if (window.XLSX) return Promise.resolve(window.XLSX);
+    return new Promise((res, rej) => {
+        const sc = document.createElement('script');
+        sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+        sc.onload = () => window.XLSX ? res(window.XLSX) : rej(new Error('XLSX no disponible'));
+        sc.onerror = () => rej(new Error('No se pudo cargar la librería de Excel'));
+        document.head.appendChild(sc);
+    });
+}
+async function descargarExcel() {
+    if (!ultimo) return;
+    const btn = $('btn-excel'), txt = btn.innerHTML;
+    btn.disabled = true; btn.textContent = '⏳ Generando…';
+    try {
+        const XLSX = await cargarSheetJS();
+        const r2 = v => Math.round(v * 100) / 100;
+        const nom = c => `${c.tipo === 'challenge' ? 'Challenge' : 'Funded'} #${c.intento}`;
+        const cuentas = ultimo.cuentas.map(c => ({ Cuenta: nom(c), Estado: c.estado, Motivo: c.motivo || '', Desde: c.desdeTs ? fTs(c.desdeTs) : '', Hasta: c.hastaTs ? fTs(c.hastaTs) : '',
+            'Días operados': c.diasOperados, Trades: c.trades, Balance: r2(c.balance), Piso: r2(c.piso), Ganancia: r2(c.ganancia), 'Mejor día': r2(c.mejorDia),
+            'Consistencia %': c.consistenciaPct != null ? r2(c.consistenciaPct) : '', Retiros: c.retiros.length, 'Bruto retirado': r2(c.brutoRetirado), Cobrado: r2(c.netoRetirado) }));
+        const trades = ultimo.cuentas.flatMap(c => c.ops.map(o => ({ Cuenta: nom(c), Fecha: fTs(o.ts), Día: o.dia, Dir: o.type, Salida: o.reason, Puntos: r2(o.puntos), Contratos: o.contratos,
+            Costos: r2(o.costos), 'P&L': o.omitido ? 0 : r2(o.pnl), Balance: r2(o.balance), Piso: r2(o.piso), Nota: o.quemo ? 'quemó la cuenta' : o.paso ? 'pasó el challenge' : o.omitido ? 'no operado (pérdida diaria)' : '' })));
+        const retiros = ultimo.cuentas.flatMap(c => c.retiros.map(r => ({ Cuenta: nom(c), '#': r.n, Fecha: r.dia, Bruto: r2(r.bruto), Cobrado: r2(r.neto), 'Balance después': r2(r.balance) })));
+        const arr = ultimo.arranques.filas.map(f => ({ 'Día inicio': f.dia, Challenge: f.estado, Días: f.dias, Funded: f.funded ? f.funded.estado : '', Retiros: f.funded ? f.funded.retiros : '', Cobrado: f.funded ? r2(f.funded.neto) : '' }));
+        const reglas = Object.entries({ ...ultimo.reglas, ...Object.fromEntries(Object.entries(ultimo.tamano).map(([k, v]) => ['tamano.' + k, v])) }).map(([k, v]) => ({ Regla: k, Valor: v }));
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(cuentas), 'Cuentas');
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(trades), 'Trades');
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(retiros.length ? retiros : [{ Cuenta: 'sin retiros' }]), 'Retiros');
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(arr), 'Arranques');
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(reglas), 'Reglas');
+        XLSX.writeFile(wb, `fondeo_${ultimo.nombre.replace(/[^\w-]+/g, '_')}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    } catch (e) { alert('Error al generar el Excel: ' + e.message); }
+    finally { btn.disabled = false; btn.innerHTML = txt; }
+}
+
+(async function iniciar() {
+    const me = await fetch('/api/auth/me', { credentials: 'same-origin' });
+    if (!me.ok) { location.replace('/'); return; }
+    $('link-volver').href = `/acciones/backtest?activo=${encodeURIComponent(ACTIVO)}`;
+    try {
+        const act = await (await fetch('/api/acciones/activos', { credentials: 'same-origin' })).json();
+        const a = act.find(x => x.id === ACTIVO);
+        $('titulo').textContent = `Simulación de fondeo · ${a ? a.nombre : ACTIVO}`;
+        document.title = `Fondeo · ${a ? a.nombre : ACTIVO}`;
+        if (a && a.primera) $('g-dias').max = Math.ceil((Date.now() - a.primera) / 86400000);
+    } catch (_) {}
+    [DEF, catalogo] = await Promise.all([
+        fetch('/api/acciones/fondeo/defaults', { credentials: 'same-origin' }).then(r => r.json()),
+        fetch('/api/acciones/estrategias', { credentials: 'same-origin' }).then(r => r.json()).catch(() => null),
+    ]);
+    let local = null;
+    try { local = JSON.parse(localStorage.getItem('accionesFondeoForm') || 'null'); } catch (_) {}
+    renderCampos({ ...DEF.reglas, ...(local && local.reglas || {}) }, { ...DEF.tamano, ...(local && local.tamano || {}) });
+    await Promise.all([cargarFuentes(), refrescarReglas(local && local.nombreReglas)]);
+    if (local && local.fuente && [...$('sel-fuente').options].some(o => o.value === local.fuente)) $('sel-fuente').value = local.fuente;
+    $('sel-fuente').onchange = onFuente;
+    onFuente();
+    if (local && local.dias) $('g-dias').value = local.dias;
+    if (local && local.nombreReglas) $('reglas-nombre').value = local.nombreReglas;
+    renderComparativa();
+})();
+</script>
+</body>
+</html>
