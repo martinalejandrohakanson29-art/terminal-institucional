@@ -157,7 +157,8 @@ const ZONAS_LBL = { 'America/Argentina/Buenos_Aires': 'Buenos Aires', 'America/N
 const DIAS = [['useMonday', 'Lunes'], ['useTuesday', 'Martes'], ['useWednesday', 'Miércoles'], ['useThursday', 'Jueves'], ['useFriday', 'Viernes']];
 const HORARIO = [['useTimeFilter', 'Usar filtro horario'], ['timezone', 'Zona horaria'], ['startHour', 'Hora inicio'], ['startMinute', 'Minuto inicio'], ['endHour', 'Hora fin'], ['endMinute', 'Minuto fin']];
 // No están en los scripts de Pine: cierran posiciones abiertas (las entradas las filtra "Horario").
-const CIERRE = [['useSessionClose', 'Cerrar posiciones a hora fija'], ['closeHour', 'Hora de cierre (zona de la estrategia)'], ['closeMinute', 'Minuto de cierre'], ['cmeClose', 'Flat 16:59 NY y sin fin de semana (CME)']];
+const CIERRE = [['useSessionClose', 'Cerrar posiciones a hora fija'], ['closeHour', 'Hora de cierre (zona de la estrategia)'], ['closeMinute', 'Minuto de cierre'], ['cmeClose', 'Flat 16:59 NY y sin fin de semana (CME)'],
+    ['timeStopMin', 'Time stop: minutos (0 = no)'], ['timeStopMinR', 'Time stop: cerrar si no llegó a +R']];
 // Campos y etiquetas iguales a los input() de cada script de Pine.
 const GRUPOS = {
     nq_ema: [

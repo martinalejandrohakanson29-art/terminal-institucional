@@ -221,6 +221,16 @@
                 <div>Elegí una estrategia guardada del backtest, ajustá las reglas de la cuenta<br>y tocá <b>Simular cuenta fondeada</b>.</div>
             </div>
         </div>
+        <div class="seccion">Comparar reglas <span class="extra">— la misma simulación con varios valores de una o dos reglas (por ejemplo, límite de pérdida diaria × contratos)</span></div>
+        <div class="caja">
+            <div class="wf-form" id="bar-form"></div>
+            <div style="display:flex;gap:10px;align-items:center;margin-top:8px;">
+                <button id="btn-bar" class="btn btn-azul" onclick="correrBarrido()">▶ Comparar</button>
+                <span class="nota" style="margin:0;">Usa las fuentes, la combinación y el resto de las reglas del panel. Máximo 30 combinaciones; Monte Carlo de hasta 2.000 por fila.</span>
+            </div>
+            <div id="bar-res" style="margin-top:12px;"></div>
+        </div>
+
         <div class="seccion">Walk-forward <span class="extra">— ¿la elección hecha con el pasado funciona en el período siguiente?</span></div>
         <div class="caja">
             <div class="wf-form">
@@ -270,7 +280,7 @@ const GRUPOS = [
         ['balance0', 'Cuenta ($)'], ['dd', 'Drawdown trailing ($)'],
         ['trailing', 'Tipo de trailing', 'sel', [['eod', 'Cierre diario (EOD)'], ['intradia', 'Intradía (trade a trade)'], ['estatico', 'Estático (sin trailing)']]],
         ['topePiso', 'Piso con tope en el balance inicial', 'chk'],
-        ['perdidaDiaria', 'Pérdida diaria máx. challenge ($, 0 = no)'],
+        ['perdidaDiaria', 'Pérdida diaria de la prop, challenge ($, 0 = no)'],
         ['accionPerdidaDiaria', 'Al tocar la pérdida diaria', 'sel', [['pausar', 'Deja de operar ese día'], ['quemar', 'Quema la cuenta']]],
         ['corteDia', 'Corte del día', 'sel', [['arg', 'Medianoche Argentina'], ['cme', '18:00 Nueva York (CME)']]],
         ['cierreForzado', 'Cerrar 16:59 NY y no pasar el finde', 'chk'],
@@ -281,7 +291,7 @@ const GRUPOS = [
     ]],
     ['Funded y retiros', true, [
         ['activacion', 'Activación funded ($)'], ['ddFunded', 'DD funded ($, 0 = igual)'],
-        ['perdidaDiariaFunded', 'Pérdida diaria máx. funded ($, 0 = no)'],
+        ['perdidaDiariaFunded', 'Pérdida diaria de la prop, funded ($, 0 = no)'],
         ['diasGanadores', 'Días ganadores para retirar'], ['minDiaGanador', 'Día ganador si P&L > ($)'],
         ['maxRetiros', 'Máximo de retiros'],
         ['modoRetiro', 'Cuánto retirar', 'sel', [['porcentaje', '% de la ganancia no retirada'], ['fijo', 'Monto fijo'], ['excedente', 'Todo lo que sobra sobre el colchón']]],
@@ -292,6 +302,9 @@ const GRUPOS = [
         ['consistenciaFunded', 'Consistencia funded % (0 = no)'],
         ['trasUltimoRetiro', 'Después del último retiro', 'sel', [['nuevo', 'Cerrar y comprar challenge'], ['seguir', 'Seguir operando la funded']]],
     ]],
+    ['Gestión propia', true, [
+        ['stopDiario', 'Stop diario propio, challenge ($, 0 = no)'], ['stopDiarioFunded', 'Stop diario propio, funded ($, 0 = no)'],
+    ]],
     ['Carrera', false, [
         ['diaSiguiente', 'La cuenta nueva arranca al día siguiente', 'chk'],
         ['paralelo', 'Cuentas en copy trading'], ['maxCuentas', 'Máximo de cuentas a simular'],
@@ -299,6 +312,8 @@ const GRUPOS = [
     ['Contratos y costos', true, [
         ['tamano.contrato', 'Contrato', 'contrato'], ['tamano.valorPunto', 'Valor del punto ($)'], ['tamano.contratos', 'Contratos challenge (entrada inicial)'],
         ['tamano.contratosFunded', 'Contratos funded (0 = igual)'],
+        ['tramos', 'Contratos por colchón (ej. 0:1, 800:2)', 'txt'],
+        ['tramosFase', 'Tramos en', 'sel', [['funded', 'Funded'], ['challenge', 'Challenge'], ['ambas', 'Challenge y funded']]],
         ['tamano.comision', 'Comisión por contrato i/v ($)'], ['tamano.slippageTicks', 'Slippage (ticks por lado)'],
     ]],
 ];
@@ -306,17 +321,20 @@ const NOTAS = {
     'Cuenta': 'EOD: el piso sube con el mejor <b>cierre diario</b> y la cuenta se quema en el trade que deja el balance por debajo (contra el piso de los días anteriores). Con tope, el piso no pasa del balance inicial. El cierre forzado (regla de Apex, Topstep…) cierra la posición al cierre de la vela de las 16:59 de Nueva York y no abre nada hasta las 18:00 ni durante el fin de semana. Es lo mismo que el tilde “Flat 16:59 NY (CME)” de la estrategia en el backtest: alcanza con cualquiera de los dos.',
     'Challenge': 'Pasa con ganancia ≥ objetivo y mejor día ≤ consistencia × ganancia (borde inclusivo). Al pasar no entran más trades.',
     'Funded y retiros': 'Se retira al cierre del día en que se juntan los días ganadores (nunca más que la ganancia no retirada); el balance baja el bruto, el piso no baja y el contador vuelve a 0. Con colchón, el retiro se achica para que el balance quede ≥ piso + colchón; si no alcanza (o el monto fijo no entra) no se retira y se reintenta al cierre de cada día siguiente. La pérdida diaria (pausar/quemar) usa la acción elegida en Cuenta.',
+    'Gestión propia': 'Tu propio freno, aunque la prop no lo tenga: al llegar a esa pérdida en el día (con trades cerrados) no se opera más hasta el día siguiente. Nunca quema la cuenta. Ojo: si cada stop de un trade ya supera el límite, equivale a "máximo una pérdida por día".',
     'Carrera': 'Copy trading multiplica gasto y retiros (todas las cuentas reciben los mismos trades).',
-    'Contratos y costos': 'P&L = puntos × valor del punto × contratos − comisión − slippage. Las entradas agregadas (Press Winners) usan contratos × cantidad adicional / inicial. Con contratos distintos en la funded, sus trades se recalculan con ese tamaño. MNQ $2/pt · NQ $20/pt.',
+    'Contratos y costos': 'P&L = puntos × valor del punto × contratos − comisión − slippage. Las entradas agregadas (Press Winners) usan contratos × cantidad adicional / inicial. Con contratos distintos en la funded, sus trades se recalculan con ese tamaño. MNQ $2/pt · NQ $20/pt. Por colchón: "0:1, 800:2, 1500:3" = 1 contrato si el balance está a menos de $800 del piso, 2 desde $800, 3 desde $1.500 (reemplaza a los contratos fijos en la fase elegida).',
 };
 const CONTRATOS = { MNQ: 2, NQ: 20, MES: 5, ES: 50, otro: null };
 
 // Reglas guardadas antes de separar la pérdida diaria por fase: la funded hereda la del challenge.
-const completarReglas = r => ({ ...DEF.reglas, ...(r && r.perdidaDiaria !== undefined && r.perdidaDiariaFunded === undefined ? { perdidaDiariaFunded: r.perdidaDiaria } : {}), ...(r || {}) });
+const completarReglas = r => ({ ...DEF.reglas, ...(r && r.perdidaDiaria !== undefined && r.perdidaDiariaFunded === undefined ? { perdidaDiariaFunded: r.perdidaDiaria } : {}),
+    ...(r && r.stopDiario !== undefined && r.stopDiarioFunded === undefined ? { stopDiarioFunded: r.stopDiario } : {}), ...(r || {}) });
 function valorCampo(k, R, T) { return k.startsWith('tamano.') ? T[k.slice(7)] : R[k]; }
 function inputPara([k, lbl, tipo, op], R, T) {
     const id = 'r-' + k.replace('.', '-');
     if (tipo === 'chk') return `<input id="${id}" type="checkbox" class="form-check" ${R[k] ? 'checked' : ''}>`;
+    if (tipo === 'txt') return `<input id="${id}" type="text" class="form-input" style="width:130px;" value="${escHtml(R[k] || '')}" placeholder="vacío = fijo">`;
     if (tipo === 'sel') return `<select id="${id}" class="form-select">${op.map(([v, l]) => `<option value="${v}" ${R[k] === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
     if (tipo === 'contrato') {
         const actual = Object.keys(CONTRATOS).find(c => CONTRATOS[c] === T.valorPunto) || 'otro';
@@ -337,7 +355,7 @@ function leerReglas() {
     for (const [, , campos] of GRUPOS) for (const [k, , tipo] of campos) {
         if (tipo === 'contrato') continue;
         const el = $('r-' + k.replace('.', '-'));
-        const v = tipo === 'chk' ? el.checked : tipo === 'sel' ? el.value : Number(el.value);
+        const v = tipo === 'chk' ? el.checked : tipo === 'sel' || tipo === 'txt' ? el.value : Number(el.value);
         if (k.startsWith('tamano.')) T[k.slice(7)] = v; else R[k] = v;
     }
     return { reglas: R, tamano: T };
@@ -521,7 +539,7 @@ function aplicarMC(m) {
     for (const [k, id] of Object.entries(CAMPOS_MC)) if (m[k] != null) $(id).value = m[k];
 }
 function guardarLocal() {
-    try { localStorage.setItem('accionesFondeoForm', JSON.stringify({ ...leerReglas(), mc: leerMC(), comb: leerComb(), wf: leerWF(), fuentes, fuente: $('sel-fuente').value, dias: $('g-dias').value, nombreReglas: $('reglas-nombre').value })); } catch (_) {}
+    try { localStorage.setItem('accionesFondeoForm', JSON.stringify({ ...leerReglas(), mc: leerMC(), comb: leerComb(), wf: leerWF(), bar: leerBarrido(), fuentes, fuente: $('sel-fuente').value, dias: $('g-dias').value, nombreReglas: $('reglas-nombre').value })); } catch (_) {}
 }
 
 // ── Simulación ───────────────────────────────────────────────────────
@@ -710,6 +728,66 @@ function htmlFuentes() {
     return `<div class="seccion">Fuentes <span class="extra">— período simulado ${periodo}${cb && cb.maxAbiertas ? ` · máx. ${cb.maxAbiertas} posición(es) a la vez` : ''}</span></div>
     <div class="caja"><table class="tbl"><thead><tr><th>Fuente (prioridad)</th><th>Datos</th><th class="num">Trades en el período</th><th class="num">Operados</th><th class="num">Omitidos</th><th class="num">Win rate</th><th class="num">P&amp;L futuros</th><th class="num">Peor día</th></tr></thead><tbody>${filas}</tbody></table>
     ${corr.length ? `<div class="nota" style="margin-top:8px;">Correlación del P&amp;L diario: ${corr.map(c => `${c.a + 1}↔${c.b + 1} <b class="${c.r > .5 ? 'neg' : c.r > .25 ? 'amb' : 'pos'}">${c.r.toFixed(2)}</b>`).join(' · ')} — cuanto más baja, más se compensan los días malos.</div>` : ''}</div>`;
+}
+
+// ── Comparar reglas (barrido) ────────────────────────────────────────
+const SUGERIDOS = { stopDiario: '0, 300, 500, 700, 1000', stopDiarioFunded: '0, 300, 500, 700, 1000', perdidaDiaria: '0, 300, 500, 700', perdidaDiariaFunded: '0, 300, 500, 700', 'tamano.contratos': '1, 2, 3', 'tamano.contratosFunded': '1, 2, 3',
+    colchonRetiro: '0, 500, 1000, 1500', diasGanadores: '3, 5, 7', porcRetiro: '25, 50, 75, 100', dd: '1500, 2000, 2500', consistencia: '0, 30, 40, 50' };
+let barGuardado = null;
+function opcionesBarrido() {
+    return GRUPOS.flatMap(([g, , campos]) => campos.filter(c => !c[2]).map(([k, lbl]) => [k, `${g} · ${lbl}`]));
+}
+function renderBarrido() {
+    const prev = barGuardado || [{ clave: 'stopDiarioFunded', texto: SUGERIDOS.stopDiarioFunded }, { clave: '', texto: '' }];
+    const ops = opcionesBarrido();
+    $('bar-form').innerHTML = [1, 2].map(n => {
+        const g = prev[n - 1] || {};
+        return `<div class="wf-campo"><label>Regla ${n}</label><select id="bar-c${n}" class="form-select" style="width:260px;" onchange="sugerirBarrido(${n})"><option value="">—</option>${ops.map(([k, l]) => `<option value="${k}" ${g.clave === k ? 'selected' : ''}>${escHtml(l)}</option>`).join('')}</select></div>
+            <div class="wf-campo"><label>Valores (separados por coma)</label><input id="bar-v${n}" class="form-input valores" type="text" value="${escHtml(g.texto || '')}"></div>`;
+    }).join('');
+}
+function sugerirBarrido(n) { const k = $('bar-c' + n).value; $('bar-v' + n).value = SUGERIDOS[k] || ''; }
+function leerBarrido() { return $('bar-c1') ? [1, 2].map(n => ({ clave: $('bar-c' + n).value, texto: $('bar-v' + n).value })) : barGuardado; }
+async function correrBarrido() {
+    const lista = fuentesASimular();
+    if (!lista.length) return alert('Elegí una fuente de trades.');
+    const ejes = leerBarrido().filter(e => e.clave).map(e => ({ clave: e.clave, valores: e.texto.split(/[,;\s]+/).map(Number).filter(Number.isFinite) })).filter(e => e.valores.length);
+    if (!ejes.length) return alert('Elegí una regla y sus valores.');
+    const n = ejes.reduce((a, e) => a * e.valores.length, 1);
+    if (n > 30) return alert(`Son ${n} combinaciones; el máximo es 30.`);
+    guardarLocal();
+    const { reglas, tamano } = leerReglas(), mc = leerMC();
+    const body = { activo: ACTIVO, fuentes: lista, lookbackDays: Number($('g-dias').value), reglas, tamano, combinacion: leerComb(), barrido: ejes, montecarlo: mc.on ? mc : null };
+    const btn = $('btn-bar');
+    btn.disabled = true; btn.textContent = `⏳ ${n} combinaciones…`;
+    $('bar-res').innerHTML = '<div class="loading-msg">Cargando los trades y simulando cada combinación…</div>';
+    try {
+        const r = await fetch('/api/acciones/fondeo/barrido', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(body) });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+        $('bar-res').innerHTML = htmlBarrido(d);
+    } catch (e) { $('bar-res').innerHTML = `<div class="loading-msg neg">Error: ${escHtml(e.message)}</div>`; }
+    finally { btn.disabled = false; btn.textContent = '▶ Comparar'; }
+}
+function htmlBarrido(d) {
+    const lbl = Object.fromEntries(opcionesBarrido());
+    const f = d.filas, conMC = f.some(x => x.mc);
+    const mejor = (get, alto = true) => { const v = f.map(get).filter(x => x != null && Number.isFinite(x)); return v.length ? (alto ? Math.max(...v) : Math.min(...v)) : null; };
+    const cols = [
+        ['Pass', x => x.passRate, v => pct(v, 0), true], ['Ch → cobro', x => x.challengeAPago, v => pct(v, 0), true],
+        ['Costo por cobro', x => x.costoPorPago, v => v == null ? '—' : usd(v), false], ['EV por intento', x => x.ev, v => v == null ? '—' : usdS(v), true],
+        ['Cobrado por funded', x => x.netoFunded, v => v == null ? '—' : usd(v), true], ['Neto carrera', x => x.neto, v => usdS(v), true],
+        ['Bolsillo', x => x.bolsillo, v => usd(v), false], ['Funded quemadas', x => x.quemadasFunded, v => v, false], ['Peor día', x => x.peorDia, v => usdS(v), true],
+        ...(conMC ? [['MC cobra', x => x.mc && x.mc.probCobro, v => pct(v, 0), true], ['MC P5', x => x.mc && x.mc.p5, v => v == null ? '—' : usdS(v), true],
+            ['MC mediana', x => x.mc && x.mc.p50, v => v == null ? '—' : usdS(v), true], ['Capital P95', x => x.mc && x.mc.bolsillo95, v => v == null ? '—' : usd(v), false]] : []),
+    ];
+    const tope = cols.map(([, get, , alto]) => mejor(get, alto));
+    const fmtVal = (k, v) => v === 0 && /perdidaDiaria|stopDiario|colchon|contratosFunded|consistencia/.test(k) ? '0 (no)' : v;
+    return `<div class="scroll-tbl"><table class="tbl"><thead><tr>${d.ejes.map(e => `<th>${escHtml(lbl[e.clave] || e.clave)}</th>`).join('')}<th class="num">Trades</th>${cols.map(c => `<th class="num">${c[0]}</th>`).join('')}</tr></thead><tbody>
+        ${f.map(x => `<tr>${d.ejes.map(e => `<td><b>${fmtVal(e.clave, x.valores[e.clave])}</b></td>`).join('')}<td class="num">${x.trades}</td>
+            ${cols.map(([, get, fmt], i) => { const v = get(x); return `<td class="num" style="${v != null && v === tope[i] && f.length > 1 ? 'color:var(--verde);font-weight:700;' : ''}">${fmt(v)}</td>`; }).join('')}</tr>`).join('')}
+    </tbody></table></div>
+    <div class="nota" style="margin-top:8px;">En verde, el mejor valor de cada columna. Elegir el "mejor" de esta tabla también es optimizar sobre el pasado: preferí valores que anden bien en varias columnas y no solo en una.</div>`;
 }
 
 // ── Walk-forward ─────────────────────────────────────────────────────
@@ -1049,6 +1127,8 @@ async function descargarExcel() {
     aplicarMC(local && local.mc);
     aplicarComb(local && local.comb);
     aplicarWF(local && local.wf);
+    barGuardado = local && local.bar || null;
+    renderBarrido();
     fuentes = (local && Array.isArray(local.fuentes) ? local.fuentes : []).filter(f => f.tipo !== 'csv' || importados.some(i => i.id === f.id));
     renderFuentes();
     renderGrillaWF();

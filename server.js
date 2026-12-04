@@ -4025,17 +4025,20 @@ async function cargarFuenteFondeo(f, body, cierreForzado) {
         warnings: bt.warnings, estrategia: bt.estrategia, activo: bt.activo, velas: bt.velas,
     };
 }
+// Carga las fuentes pedidas (o la estrategia suelta, por compatibilidad) y las combina.
+async function fuentesCombinadas(body) {
+    const pedidas = Array.isArray(body.fuentes) && body.fuentes.length ? body.fuentes.slice(0, 8)
+        : [{ tipo: 'backtest', estrategia: body.estrategia, params: body.params, nombre: body.nombre }];
+    const cierreForzado = !!(body.reglas && body.reglas.cierreForzado);
+    const fuentes = [];
+    for (const f of pedidas) fuentes.push(await cargarFuenteFondeo(f, body, cierreForzado));
+    const R = fondeoSim.normalizarReglas(body.reglas);
+    return { fuentes, cierreForzado, comb: fondeoSim.combinarFuentes(fuentes, body.combinacion || {}, R.corteDia) };
+}
 app.post('/api/acciones/fondeo', autenticar, async (req, res) => {
     const body = req.body || {};
     try {
-        // Compatibilidad: una sola estrategia del backtest sin lista de fuentes.
-        const pedidas = Array.isArray(body.fuentes) && body.fuentes.length ? body.fuentes.slice(0, 8)
-            : [{ tipo: 'backtest', estrategia: body.estrategia, params: body.params, nombre: body.nombre }];
-        const cierreForzado = !!(body.reglas && body.reglas.cierreForzado);
-        const fuentes = [];
-        for (const f of pedidas) fuentes.push(await cargarFuenteFondeo(f, body, cierreForzado));
-        const R = fondeoSim.normalizarReglas(body.reglas);
-        const comb = fondeoSim.combinarFuentes(fuentes, body.combinacion || {}, R.corteDia);
+        const { fuentes, cierreForzado, comb } = await fuentesCombinadas(body);
         const sim = fondeoSim.simular(comb.trades, { reglas: body.reglas, tamano: body.tamano, montecarlo: body.montecarlo || null, rango: comb.rango, porFuente: comb.porFuente }, 1);
         const bt0 = fuentes.find(f => f.tipo === 'backtest');
         const warnings = fuentes.flatMap(f => f.warnings.map(w => fuentes.length > 1 ? `${f.nombre}: ${w}` : w));
@@ -4046,6 +4049,50 @@ app.post('/api/acciones/fondeo', autenticar, async (req, res) => {
         });
     } catch (e) {
         if (!e.status) console.error('Error simulación fondeo:', e.message);
+        res.status(e.status || 400).json({ error: e.message });
+    }
+});
+
+// ── Barrido: la misma simulación con distintos valores de hasta 2 reglas ──
+// claves: las de las reglas o 'tamano.<clave>'. Cada combinación corre carrera, arranques y un
+// Monte Carlo chico (los trades se cargan una sola vez).
+const MAX_BARRIDO = 30;
+app.post('/api/acciones/fondeo/barrido', autenticar, async (req, res) => {
+    const body = req.body || {};
+    try {
+        const ejes = (Array.isArray(body.barrido) ? body.barrido : []).slice(0, 2).map(e => {
+            const tam = String(e.clave || '').startsWith('tamano.');
+            const k = tam ? e.clave.slice(7) : e.clave;
+            const def = tam ? fondeoSim.TAMANO_DEFAULT[k] : fondeoSim.REGLAS_DEFAULT[k];
+            if (typeof def !== 'number') throw Object.assign(new Error(`No se puede barrer "${e.clave}".`), { status: 400 });
+            const valores = [...new Set((Array.isArray(e.valores) ? e.valores : []).map(Number).filter(Number.isFinite))].slice(0, 15);
+            if (!valores.length) throw Object.assign(new Error(`Faltan valores para "${e.clave}".`), { status: 400 });
+            return { clave: e.clave, tam, k, valores };
+        });
+        if (!ejes.length) return res.status(400).json({ error: 'Elegí al menos una regla para comparar.' });
+        let combos = [{}];
+        for (const e of ejes) combos = combos.flatMap(c => e.valores.map(v => ({ ...c, [e.clave]: v })));
+        if (combos.length > MAX_BARRIDO) return res.status(400).json({ error: `Son ${combos.length} combinaciones; el máximo es ${MAX_BARRIDO}.` });
+        const { comb } = await fuentesCombinadas(body);
+        const mc = body.montecarlo ? { ...body.montecarlo, simulaciones: Math.min(Number(body.montecarlo.simulaciones) || 2000, 2000) } : null;
+        const filas = [];
+        for (const c of combos) {
+            const reglas = { ...(body.reglas || {}) }, tamano = { ...(body.tamano || {}) };
+            for (const e of ejes) (e.tam ? tamano : reglas)[e.k] = c[e.clave];
+            const sim = fondeoSim.simular(comb.trades, { reglas, tamano, montecarlo: mc, rango: comb.rango }, 1);
+            const k = sim.kpis, a = sim.arranques.resumen, m = sim.montecarlo;
+            filas.push({
+                valores: c,
+                trades: sim.resumenTrades.trades, pnl: sim.resumenTrades.pnlTotal, peorDia: sim.resumenTrades.peorDia,
+                passRate: a.passRate, challengeAPago: a.challengeAPago, costoPorPago: a.costoPorPago, ev: a.evPorIntento, netoFunded: a.netoPromedioFunded,
+                neto: k.roi, gasto: k.gasto, retiros: k.retiros, bolsillo: k.maxBolsillo, quemadasFunded: k.quemadasFunded, rachaFallidos: k.rachaMaxFallidos,
+                mc: m && !m.error ? { probCobro: m.probCobro, p5: m.neto.p5, p50: m.neto.p50, bolsillo95: m.bolsillo.p95 } : null,
+            });
+            await new Promise(r => setImmediate(r));
+        }
+        res.json({ ejes: ejes.map(e => ({ clave: e.clave, valores: e.valores })), filas, rango: comb.rango });
+    } catch (e) {
+        if (!e.status) console.error('Error barrido fondeo:', e.message);
         res.status(e.status || 400).json({ error: e.message });
     }
 });
@@ -4087,14 +4134,14 @@ app.post('/api/acciones/fondeo/walkforward', autenticar, async (req, res) => {
             const nombreVar = t.variante && Object.keys(t.variante).length ? ' · ' + Object.entries(t.variante).map(([k, v]) => `${k}=${v}`).join(', ') : '';
             if (!t.variante) {
                 const x = await cargarFuenteFondeo(t.f, body, cierreForzado);
-                candidatos.push({ nombre: x.nombre, trades: fondeoSim.aFuturos(x.trades, T, R.corteDia, 1) }); rangos.push(x.rango);
+                candidatos.push({ nombre: x.nombre, trades: fondeoSim.aFuturos(x.trades, T, R.corteDia, 1, R.tramosLista.map(t => t.n)) }); rangos.push(x.rango);
                 continue;
             }
             if (!velas) velas = await velasAcciones(getActivo(body.activo) || getActivo('NASDAQ100'), body.lookbackDays);
             const bt = await backtestAcciones({ activo: body.activo, estrategia: t.f.estrategia, params: { ...(t.f.params || {}), ...t.variante }, lookbackDays: body.lookbackDays,
                 commission: 0, slippagePerc: 0, fundingPerc: 0, initialCapital: 100000, posicionTipo: 'monto_fijo', posicionValor: 1000, cierreForzado }, velas);
             const baseQty = bt.estrategia.id === 'nq_ema' ? (bt.params.baseQty || 1) : 1;
-            candidatos.push({ nombre: (t.f.nombre || bt.estrategia.nombre) + nombreVar, trades: fondeoSim.aFuturos(bt.trades.map(x => ({ ...x, baseQty })), T, R.corteDia, 1) });
+            candidatos.push({ nombre: (t.f.nombre || bt.estrategia.nombre) + nombreVar, trades: fondeoSim.aFuturos(bt.trades.map(x => ({ ...x, baseQty })), T, R.corteDia, 1, R.tramosLista.map(t => t.n)) });
             rangos.push({ desde: Math.max(velas.desdeTs, bt.velas.desde), hasta: bt.velas.hasta });
             await new Promise(r => setImmediate(r));   // no bloquear el servidor entre variantes
         }
