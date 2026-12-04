@@ -156,12 +156,15 @@ const TFS = [['1', '1m'], ['3', '3m'], ['5', '5m'], ['15', '15m'], ['30', '30m']
 const ZONAS_LBL = { 'America/Argentina/Buenos_Aires': 'Buenos Aires', 'America/New_York': 'Nueva York', 'Etc/UTC': 'UTC' };
 const DIAS = [['useMonday', 'Lunes'], ['useTuesday', 'Martes'], ['useWednesday', 'Miércoles'], ['useThursday', 'Jueves'], ['useFriday', 'Viernes']];
 const HORARIO = [['useTimeFilter', 'Usar filtro horario'], ['timezone', 'Zona horaria'], ['startHour', 'Hora inicio'], ['startMinute', 'Minuto inicio'], ['endHour', 'Hora fin'], ['endMinute', 'Minuto fin']];
+// No están en los scripts de Pine: cierran posiciones abiertas (las entradas las filtra "Horario").
+const CIERRE = [['useSessionClose', 'Cerrar posiciones a hora fija'], ['closeHour', 'Hora de cierre (zona de la estrategia)'], ['closeMinute', 'Minuto de cierre'], ['cmeClose', 'Flat 16:59 NY y sin fin de semana (CME)']];
 // Campos y etiquetas iguales a los input() de cada script de Pine.
 const GRUPOS = {
     nq_ema: [
         ['Dirección', [['enableLongs', 'Activar LONG'], ['enableShorts', 'Activar SHORT']]],
         ['Horario', HORARIO, true],
         ['Días', [['useDayFilter', 'Usar filtro días'], ...DIAS]],
+        ['Cierre de posiciones', CIERRE],
         ['Gestión', [['stopLossPct', 'SL %'], ['stopLossTicks', 'SL en ticks (0 = usar %)'], ['baseTargetR', 'TP normal R']], true],
         ['Press Winners', [['useAddPosition', 'Activar agregado de posición'], ['addTriggerR', 'Agregar cuando alcanza +R'], ['extendedTargetR', 'TP después del agregado R'], ['moveBaseToBE', 'Mover entrada inicial a BE'], ['baseProtectedR', 'SL entrada inicial después de agregar R']], true],
         ['Cantidad', [['baseQty', 'Cantidad entrada inicial'], ['addQty', 'Cantidad adicional']]],
@@ -176,6 +179,7 @@ const GRUPOS = {
         ['Dirección', [['enableLongs', 'Activar LONG'], ['enableShorts', 'Activar SHORT']]],
         ['Horario', HORARIO, true],
         ['Días', [['useDayFilter', 'Usar filtro días'], ...DIAS]],
+        ['Cierre de posiciones', CIERRE],
         ['Gestión', [['exitMode', 'Modo salida'], ['riskReward', 'Ratio TP'], ['stopLossPct', 'SL %'], ['stopLossTicks', 'SL en ticks (0 = usar %)'], ['manualTPPct', 'TP manual %'], ['structuralBufferPct', 'Buffer SL estructural %']], true],
         ['Liquidez', [['liquidityPivotTf', 'TF Pivot liquidez'], ['pivotLeft', 'Pivot izquierda'], ['pivotRight', 'Pivot derecha'], ['useSweepDistance', 'Usar barrida mínima'], ['minSweepPct', 'Barrida mínima %']]],
         ['Sobreextensión', [['useExtensionFilter', 'Usar sobreextensión EMA'], ['extensionTf', 'TF EMA extensión'], ['extensionEmaLength', 'Período EMA extensión'], ['minExtensionPct', 'Extensión mínima %']]],

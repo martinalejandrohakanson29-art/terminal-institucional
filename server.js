@@ -4001,7 +4001,8 @@ app.get('/api/acciones/fondeo/defaults', autenticar, (req, res) => {
 app.post('/api/acciones/fondeo', autenticar, async (req, res) => {
     const body = req.body || {};
     try {
-        const bt = await backtestAcciones({ ...body, commission: 0, slippagePerc: 0, fundingPerc: 0, initialCapital: 100000, posicionTipo: 'monto_fijo', posicionValor: 1000 });
+        const bt = await backtestAcciones({ ...body, commission: 0, slippagePerc: 0, fundingPerc: 0, initialCapital: 100000, posicionTipo: 'monto_fijo', posicionValor: 1000,
+            cierreForzado: !!(body.reglas && body.reglas.cierreForzado) });
         const baseQty = bt.estrategia.id === 'nq_ema' ? (bt.params.baseQty || 1) : 1;
         const sim = fondeoSim.simular(bt.trades, { reglas: body.reglas, tamano: body.tamano }, baseQty);
         res.json({

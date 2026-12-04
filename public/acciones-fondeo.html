@@ -58,6 +58,9 @@
         .kpi .ico { position: absolute; right: 12px; top: 11px; font-size: 13px; }
         .kpi .val { font-family: var(--mono); font-size: 25px; font-weight: 800; margin-top: 7px; }
         .kpi .det { font-size: 11.5px; color: var(--sub); margin-top: 3px; }
+        .kpis.chicos { margin-top: -10px; }
+        .kpis.chicos .kpi { padding: 10px 13px 11px; background: transparent; }
+        .kpis.chicos .val { font-size: 18px; margin-top: 5px; }
         .pos { color: var(--verde); } .neg { color: var(--rojo); } .azul { color: var(--azul2); } .neu { color: var(--txt); } .amb { color: var(--ambar); }
         .seccion { font-size: 10.5px; font-weight: 700; color: var(--sub); text-transform: uppercase; letter-spacing: 1px; margin: 4px 0 10px; display: flex; align-items: center; gap: 10px; }
         .seccion .extra { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--mute); }
@@ -204,9 +207,10 @@ const GRUPOS = [
         ['balance0', 'Cuenta ($)'], ['dd', 'Drawdown trailing ($)'],
         ['trailing', 'Tipo de trailing', 'sel', [['eod', 'Cierre diario (EOD)'], ['intradia', 'Intradía (trade a trade)'], ['estatico', 'Estático (sin trailing)']]],
         ['topePiso', 'Piso con tope en el balance inicial', 'chk'],
-        ['perdidaDiaria', 'Pérdida diaria máx. ($, 0 = no)'],
+        ['perdidaDiaria', 'Pérdida diaria máx. challenge ($, 0 = no)'],
         ['accionPerdidaDiaria', 'Al tocar la pérdida diaria', 'sel', [['pausar', 'Deja de operar ese día'], ['quemar', 'Quema la cuenta']]],
         ['corteDia', 'Corte del día', 'sel', [['arg', 'Medianoche Argentina'], ['cme', '18:00 Nueva York (CME)']]],
+        ['cierreForzado', 'Cerrar 16:59 NY y no pasar el finde', 'chk'],
     ]],
     ['Challenge', true, [
         ['objetivo', 'Objetivo ($)'], ['costoChallenge', 'Costo cuenta ($)'],
@@ -214,8 +218,13 @@ const GRUPOS = [
     ]],
     ['Funded y retiros', true, [
         ['activacion', 'Activación funded ($)'], ['ddFunded', 'DD funded ($, 0 = igual)'],
+        ['perdidaDiariaFunded', 'Pérdida diaria máx. funded ($, 0 = no)'],
         ['diasGanadores', 'Días ganadores para retirar'], ['minDiaGanador', 'Día ganador si P&L > ($)'],
-        ['maxRetiros', 'Máximo de retiros'], ['porcRetiro', 'Retiro % de la ganancia no retirada'],
+        ['maxRetiros', 'Máximo de retiros'],
+        ['modoRetiro', 'Cuánto retirar', 'sel', [['porcentaje', '% de la ganancia no retirada'], ['fijo', 'Monto fijo'], ['excedente', 'Todo lo que sobra sobre el colchón']]],
+        ['porcRetiro', 'Retiro % (modo porcentaje)'], ['montoRetiro', 'Monto fijo bruto ($)'],
+        ['colchonRetiro', 'Colchón sobre el piso tras retirar (0 = no)'],
+        ['colchonTipo', 'Colchón en', 'sel', [['usd', 'Dólares'], ['dd', '% del drawdown']]],
         ['reparto', 'Reparto % (lo que cobrás)'], ['minRetiro', 'Retiro mínimo bruto ($)'],
         ['consistenciaFunded', 'Consistencia funded % (0 = no)'],
         ['trasUltimoRetiro', 'Después del último retiro', 'sel', [['nuevo', 'Cerrar y comprar challenge'], ['seguir', 'Seguir operando la funded']]],
@@ -225,19 +234,22 @@ const GRUPOS = [
         ['paralelo', 'Cuentas en copy trading'], ['maxCuentas', 'Máximo de cuentas a simular'],
     ]],
     ['Contratos y costos', true, [
-        ['tamano.contrato', 'Contrato', 'contrato'], ['tamano.valorPunto', 'Valor del punto ($)'], ['tamano.contratos', 'Contratos (entrada inicial)'],
+        ['tamano.contrato', 'Contrato', 'contrato'], ['tamano.valorPunto', 'Valor del punto ($)'], ['tamano.contratos', 'Contratos challenge (entrada inicial)'],
+        ['tamano.contratosFunded', 'Contratos funded (0 = igual)'],
         ['tamano.comision', 'Comisión por contrato i/v ($)'], ['tamano.slippageTicks', 'Slippage (ticks por lado)'],
     ]],
 ];
 const NOTAS = {
-    'Cuenta': 'EOD: el piso sube con el mejor <b>cierre diario</b> y la cuenta se quema en el trade que deja el balance por debajo (contra el piso de los días anteriores). Con tope, el piso no pasa del balance inicial.',
+    'Cuenta': 'EOD: el piso sube con el mejor <b>cierre diario</b> y la cuenta se quema en el trade que deja el balance por debajo (contra el piso de los días anteriores). Con tope, el piso no pasa del balance inicial. El cierre forzado (regla de Apex, Topstep…) cierra la posición al cierre de la vela de las 16:59 de Nueva York y no abre nada hasta las 18:00 ni durante el fin de semana. Es lo mismo que el tilde “Flat 16:59 NY (CME)” de la estrategia en el backtest: alcanza con cualquiera de los dos.',
     'Challenge': 'Pasa con ganancia ≥ objetivo y mejor día ≤ consistencia × ganancia (borde inclusivo). Al pasar no entran más trades.',
-    'Funded y retiros': 'Se retira al cierre del día en que se juntan los días ganadores: bruto = % × (ganancia − brutos ya retirados); el balance baja el bruto, el piso no baja y el contador vuelve a 0.',
+    'Funded y retiros': 'Se retira al cierre del día en que se juntan los días ganadores (nunca más que la ganancia no retirada); el balance baja el bruto, el piso no baja y el contador vuelve a 0. Con colchón, el retiro se achica para que el balance quede ≥ piso + colchón; si no alcanza (o el monto fijo no entra) no se retira y se reintenta al cierre de cada día siguiente. La pérdida diaria (pausar/quemar) usa la acción elegida en Cuenta.',
     'Carrera': 'Copy trading multiplica gasto y retiros (todas las cuentas reciben los mismos trades).',
-    'Contratos y costos': 'P&L = puntos × valor del punto × contratos − comisión − slippage. Las entradas agregadas (Press Winners) usan contratos × cantidad adicional / inicial. MNQ $2/pt · NQ $20/pt.',
+    'Contratos y costos': 'P&L = puntos × valor del punto × contratos − comisión − slippage. Las entradas agregadas (Press Winners) usan contratos × cantidad adicional / inicial. Con contratos distintos en la funded, sus trades se recalculan con ese tamaño. MNQ $2/pt · NQ $20/pt.',
 };
 const CONTRATOS = { MNQ: 2, NQ: 20, MES: 5, ES: 50, otro: null };
 
+// Reglas guardadas antes de separar la pérdida diaria por fase: la funded hereda la del challenge.
+const completarReglas = r => ({ ...DEF.reglas, ...(r && r.perdidaDiaria !== undefined && r.perdidaDiariaFunded === undefined ? { perdidaDiariaFunded: r.perdidaDiaria } : {}), ...(r || {}) });
 function valorCampo(k, R, T) { return k.startsWith('tamano.') ? T[k.slice(7)] : R[k]; }
 function inputPara([k, lbl, tipo, op], R, T) {
     const id = 'r-' + k.replace('.', '-');
@@ -299,7 +311,7 @@ function cargarReglas() {
     }
     const e = reglasGuardadas[parseInt(v, 10)];
     if (!e) return msgReglas('Elegí un juego de reglas', 'err');
-    renderCampos({ ...DEF.reglas, ...(e.reglas.reglas || {}) }, { ...DEF.tamano, ...(e.reglas.tamano || {}) });
+    renderCampos(completarReglas(e.reglas.reglas), { ...DEF.tamano, ...(e.reglas.tamano || {}) });
     $('reglas-nombre').value = e.nombre;
     guardarLocal();
     msgReglas(e.es_propia ? `"${e.nombre}" cargadas` : `"${e.nombre}" de ${e.propietario} (solo lectura — Guardar crea tu copia)`, 'ok');
@@ -436,13 +448,23 @@ function render() {
     if (k.truncada) avisos.push(`Se cortó la carrera en ${R.maxCuentas} cuentas (máximo configurado).`);
     const avisosHtml = avisos.length ? `<div class="aviso">${avisos.map(w => '• ' + escHtml(w)).join('<br>')}</div>` : '';
     const x = k.paralelo > 1 ? ` · ×${k.paralelo} en copy` : '';
+    const a = arranques.resumen, ar = R.costoChallenge * k.paralelo;
+    const colTasa = v => v == null ? 'neu' : v >= .5 ? 'pos' : v >= .3 ? 'amb' : 'neg';
     const kpis = `<div class="kpis">
-        <div class="kpi"><div class="lbl">Gasto en cuentas</div><span class="ico">💸</span><div class="val neu">${usd(k.gasto)}</div><div class="det">${k.cuentasCreadas} cuenta(s) creadas${x}</div></div>
-        <div class="kpi"><div class="lbl">Retiros</div><span class="ico">💵</span><div class="val pos">${usd(k.retiros)}</div><div class="det">${k.cantRetiros} retiro(s) de ${k.funded} funded</div></div>
-        <div class="kpi"><div class="lbl">Funded</div><span class="ico">🎯</span><div class="val azul">${k.funded}</div><div class="det">${k.fundedConRetiro} con al menos un retiro</div></div>
-        <div class="kpi"><div class="lbl">ROI</div><span class="ico">📈</span><div class="val ${cls(k.roi)}">${usdS(k.roi)}</div><div class="det">retiros − gasto</div></div>
-        <div class="kpi"><div class="lbl">Quemadas</div><span class="ico">🔥</span><div class="val neg">${k.quemadas}</div><div class="det">${k.quemadasChallenge} challenge · ${k.quemadasFunded} funded${k.vencidas ? ` · ${k.vencidas} vencidas` : ''}</div></div>
-        <div class="kpi"><div class="lbl">Challenges pasados</div><span class="ico">🏆</span><div class="val azul">${k.challengesPasados}</div><div class="det">de ${k.challenges} intento(s)</div></div>
+        <div class="kpi"><div class="lbl">Pass rate</div><span class="ico">🏆</span><div class="val ${colTasa(a.passRate)}">${pct(a.passRate, 1)}</div><div class="det">arranques · carrera ${k.challengesPasados}/${k.challenges}</div></div>
+        <div class="kpi"><div class="lbl">Challenge → cobro</div><span class="ico">🎯</span><div class="val ${colTasa(a.challengeAPago)}">${pct(a.challengeAPago, 1)}</div><div class="det">pass × funded que cobra (${pct(a.tasaPrimerRetiro)})</div></div>
+        <div class="kpi"><div class="lbl">Costo por funded que cobra</div><span class="ico">🧾</span><div class="val neu">${a.costoPorPago != null ? usd(a.costoPorPago) : '—'}</div><div class="det">carrera ${k.costoPorFundedCobrada != null ? usd(k.costoPorFundedCobrada) : '—'} · por pase ${a.costoPorPase != null ? usd(a.costoPorPase) : '—'}</div></div>
+        <div class="kpi"><div class="lbl">Máx. de tu bolsillo</div><span class="ico">👛</span><div class="val ${k.maxBolsillo > 0 ? 'amb' : 'neu'}">${usd(k.maxBolsillo)}</div><div class="det">${k.recuperoDia ? `recuperado el ${fDia(k.recuperoDia)} (${k.diasHastaRecupero} días)` : k.maxBolsillo > 0 ? 'todavía sin recuperar' : 'nunca en negativo'}</div></div>
+        <div class="kpi"><div class="lbl">Retiros cobrados</div><span class="ico">💵</span><div class="val pos">${usd(k.retiros)}</div><div class="det">${k.cantRetiros} retiro(s) de ${k.funded} funded${x}</div></div>
+        <div class="kpi"><div class="lbl">Neto final</div><span class="ico">📈</span><div class="val ${cls(k.roi)}">${usdS(k.roi)}</div><div class="det">retiros − gasto (${usd(k.gasto)})</div></div>
+    </div>
+    <div class="kpis chicos">
+        <div class="kpi"><div class="lbl">Quemadas</div><div class="val neg">${k.quemadas}</div><div class="det">${k.quemadasChallenge} challenge · ${k.quemadasFunded} funded${k.vencidas ? ` · ${k.vencidas} vencidas` : ''}</div></div>
+        <div class="kpi"><div class="lbl">Racha máx. challenges fallidos</div><div class="val ${k.rachaMaxFallidos >= 3 ? 'neg' : 'neu'}">${k.rachaMaxFallidos}</div><div class="det">carrera · arranques ${a.hastaCobro.rachaMaxFallidos}</div></div>
+        <div class="kpi"><div class="lbl">Máx. gastado antes de un pase</div><div class="val neu">${usd(k.maxGastoAntesPase)}</div><div class="det">${k.gastoSinPaseAbierto ? `${usd(k.gastoSinPaseAbierto)} sin pase al final` : `${Math.round(k.maxGastoAntesPase / (ar || 1))} challenge(s)`}</div></div>
+        <div class="kpi"><div class="lbl">Máx. gastado antes de un cobro</div><div class="val neu">${usd(k.maxGastoAntesCobro)}</div><div class="det">${k.gastoSinCobroAbierto ? `${usd(k.gastoSinCobroAbierto)} sin cobrar al final` : 'todo cobrado'}</div></div>
+        <div class="kpi"><div class="lbl">Trades hasta pasar</div><div class="val neu">${n1(a.tradesAlPase)}</div><div class="det">promedio arranques · carrera ${n1(k.tradesAlPase)}</div></div>
+        <div class="kpi"><div class="lbl">Trades hasta el 1er cobro</div><div class="val neu">${n1(a.tradesPrimerRetiro)}</div><div class="det">en la funded · mediana ${n1(a.diasPrimerRetiro)} días</div></div>
     </div>`;
 
     // Bloques: un intento = challenge + su funded.
@@ -495,7 +517,8 @@ function svgCaja() {
 }
 
 function htmlArranques(a, R) {
-    const s = a.resumen;
+    const s = a.resumen, hc = s.hastaCobro;
+    const colorTasa = v => v == null ? 'neu' : v >= .5 ? 'pos' : v >= .3 ? 'amb' : 'neg';
     const color = f => f.estado === 'pasada' ? (f.funded && f.funded.retiros > 0 ? '#23e07f' : '#1f9e5c') : f.estado === 'quemada' ? '#ff4d5e' : f.estado === 'vencida' ? '#f5b041' : '#3a414c';
     const titulo = f => `${fDia(f.dia)}: challenge ${f.estado} en ${f.dias} día(s)` + (f.funded ? ` → funded ${f.funded.estado}, ${f.funded.retiros} retiro(s) ${usd(f.funded.neto)}` : '');
     return `<div class="seccion">Análisis de arranques <span class="extra">— un challenge empezando en cada día del período (${s.arranques} arranques), con las mismas reglas</span></div>
@@ -507,6 +530,15 @@ function htmlArranques(a, R) {
         <div class="mini"><div class="lbl">Cobrado por funded</div><div class="val pos">${s.netoPromedioFunded != null ? usd(s.netoPromedioFunded) : '—'}</div><div class="det">promedio · ${n1(s.retirosPromedio)} retiros</div></div>
         <div class="mini"><div class="lbl">Costo real por funded</div><div class="val neu">${s.costoPorFunded != null ? usd(s.costoPorFunded) : '—'}</div><div class="det">costo ÷ pass rate${R.activacion ? ' + activación' : ''}</div></div>
         <div class="mini"><div class="lbl">EV por intento</div><div class="val ${cls(s.evPorIntento || 0)}">${s.evPorIntento != null ? usdS(s.evPorIntento) : '—'}</div><div class="det">pass × cobrado − costo</div></div>
+    </div>
+    <div class="seccion" style="margin-top:6px;">Hasta el primer cobro <span class="extra">— desde cada día de inicio, comprando challenges hasta que una funded cobra</span></div>
+    <div class="grid-stats">
+        <div class="mini"><div class="lbl">Llegaron a cobrar</div><div class="val ${colorTasa(hc.pct)}">${hc.cobraron}</div><div class="det">de ${s.arranques} · ${hc.sinResolver} se quedaron sin datos antes de cobrar</div></div>
+        <div class="mini"><div class="lbl">Challenges necesarios</div><div class="val neu">${n1(hc.challenges.mediana)}</div><div class="det">mediana · peor caso ${hc.challenges.max ?? '—'}</div></div>
+        <div class="mini"><div class="lbl">Gasto hasta cobrar</div><div class="val neu">${hc.gasto.mediana != null ? usd(hc.gasto.mediana) : '—'}</div><div class="det">mediana · P90 ${hc.gasto.p90 != null ? usd(hc.gasto.p90) : '—'} · mejor ${hc.gasto.min != null ? usd(hc.gasto.min) : '—'}</div></div>
+        <div class="mini"><div class="lbl">Peor caso de gasto</div><div class="val ${hc.gasto.max > 3 * R.costoChallenge ? 'neg' : 'neu'}">${hc.gasto.max != null ? usd(hc.gasto.max) : '—'}</div><div class="det">${hc.gastoMaxSinResolver != null ? `sin cobrar al fin de datos: hasta ${usd(hc.gastoMaxSinResolver)}` : 'entre los que cobraron'}</div></div>
+        <div class="mini"><div class="lbl">Días hasta cobrar</div><div class="val neu">${n1(hc.diasCalendario)}</div><div class="det">mediana, días de calendario</div></div>
+        <div class="mini"><div class="lbl">Racha de fallidos</div><div class="val ${hc.rachaMaxFallidos >= 3 ? 'neg' : 'neu'}">${hc.rachaMaxFallidos}</div><div class="det">máxima entre todos los inicios</div></div>
     </div>
     <div class="caja"><div class="tira">${a.filas.map(f => `<span style="background:${color(f)}" title="${escHtml(titulo(f))}"></span>`).join('')}</div>
         <div class="leyenda"><span><i style="background:#23e07f"></i>pasó y la funded cobró</span><span><i style="background:#1f9e5c"></i>pasó, funded sin cobrar</span><span><i style="background:#ff4d5e"></i>se quemó</span><span><i style="background:#f5b041"></i>venció</span><span><i style="background:#3a414c"></i>no terminó (fin de datos)</span></div>
@@ -523,7 +555,7 @@ function renderDetalle() {
     const pnl = c.balance - b0 + c.brutoRetirado, margen = c.balance - c.piso;
     const reglasTxt = c.tipo === 'challenge'
         ? `Objetivo ${usd(R.objetivo)} · consistencia ${R.consistencia ? R.consistencia + '%' : 'no'} · trailing ${usd(c.dd)} (${R.trailing === 'eod' ? 'cierre diario' : R.trailing})${R.minDias ? ` · mínimo ${R.minDias} días` : ''}${R.perdidaDiaria ? ` · pérdida diaria ${usd(R.perdidaDiaria)}` : ''}`
-        : `Trailing ${usd(c.dd)} · retiro (máx. ${R.maxRetiros}) con ${R.diasGanadores} días en verde · ${R.porcRetiro}% de la ganancia no retirada · reparto ${R.reparto}%`;
+        : `Trailing ${usd(c.dd)} · retiro (máx. ${R.maxRetiros}) con ${R.diasGanadores} días en verde · ${R.modoRetiro === 'fijo' ? `monto fijo ${usd(R.montoRetiro)}` : R.modoRetiro === 'excedente' ? 'todo el excedente' : `${R.porcRetiro}% de la ganancia no retirada`}${R.colchonRetiro ? ` · colchón ${R.colchonTipo === 'dd' ? R.colchonRetiro + '% del DD' : usd(R.colchonRetiro)}` : ''} · reparto ${R.reparto}%${R.perdidaDiariaFunded ? ` · pérdida diaria ${usd(R.perdidaDiariaFunded)}` : ''}`;
     let msg = '';
     if (c.estado === 'quemada') msg = `<div class="msg-estado mal">🔥 Quemada — ${escHtml(c.motivo)}. ${c.tipo === 'funded' && c.netoRetirado ? `Lo cobrado (${usd(c.netoRetirado, 2)}) no se pierde.` : ''}</div>`;
     else if (c.estado === 'pasada') msg = `<div class="msg-estado ok">✓ Pasada en ${c.diasOperados} día(s) — se activa la funded.</div>`;
@@ -594,14 +626,14 @@ function agregarComparativa() {
     const k = ultimo.kpis, s = ultimo.arranques.resumen;
     const clave = `${ultimo.nombre} · ${ultimo.nombreReglas} · ${$('g-dias').value}d`;
     const lista = leerComparativa().filter(x => x.clave !== clave);
-    lista.unshift({ clave, cuentas: k.challenges + k.funded, quemadas: k.quemadas, pasados: k.challengesPasados, roi: k.roi, passRate: s.passRate, retiros: k.retiros });
+    lista.unshift({ clave, cuentas: k.challenges + k.funded, quemadas: k.quemadas, pasados: k.challengesPasados, roi: k.roi, passRate: s.passRate, retiros: k.retiros, chPago: s.challengeAPago, bolsillo: k.maxBolsillo });
     localStorage.setItem('accionesFondeoComparativa', JSON.stringify(lista.slice(0, 30)));
     renderComparativa();
 }
 function renderComparativa() {
     const l = leerComparativa();
     $('comparativa').innerHTML = l.length ? l.map(x => `<div class="item"><span>${escHtml(x.clave)}</span>
-        <span class="der">${x.cuentas} cuenta(s) · <span class="neg">${x.quemadas} 🔥</span> · <span class="pos">${x.pasados} ✓</span> · pass ${pct(x.passRate)} · ROI <span class="${cls(x.roi)}">${usdS(x.roi)}</span></span></div>`).join('')
+        <span class="der">${x.cuentas} cuenta(s) · <span class="neg">${x.quemadas} 🔥</span> · <span class="pos">${x.pasados} ✓</span> · pass ${pct(x.passRate)}${x.chPago !== undefined ? ` · →cobro ${pct(x.chPago)} · bolsillo ${usd(x.bolsillo || 0)}` : ''} · ROI <span class="${cls(x.roi)}">${usdS(x.roi)}</span></span></div>`).join('')
         : '<div class="item" style="color:var(--mute);">Todavía no hay simulaciones.</div>';
 }
 function borrarComparativa() { localStorage.removeItem('accionesFondeoComparativa'); renderComparativa(); }
@@ -631,9 +663,22 @@ async function descargarExcel() {
         const trades = ultimo.cuentas.flatMap(c => c.ops.map(o => ({ Cuenta: nom(c), Fecha: fTs(o.ts), Día: o.dia, Dir: o.type, Salida: o.reason, Puntos: r2(o.puntos), Contratos: o.contratos,
             Costos: r2(o.costos), 'P&L': o.omitido ? 0 : r2(o.pnl), Balance: r2(o.balance), Piso: r2(o.piso), Nota: o.quemo ? 'quemó la cuenta' : o.paso ? 'pasó el challenge' : o.omitido ? 'no operado (pérdida diaria)' : '' })));
         const retiros = ultimo.cuentas.flatMap(c => c.retiros.map(r => ({ Cuenta: nom(c), '#': r.n, Fecha: r.dia, Bruto: r2(r.bruto), Cobrado: r2(r.neto), 'Balance después': r2(r.balance) })));
-        const arr = ultimo.arranques.filas.map(f => ({ 'Día inicio': f.dia, Challenge: f.estado, Días: f.dias, Funded: f.funded ? f.funded.estado : '', Retiros: f.funded ? f.funded.retiros : '', Cobrado: f.funded ? r2(f.funded.neto) : '' }));
+        const arr = ultimo.arranques.filas.map(f => ({ 'Día inicio': f.dia, Challenge: f.estado, Días: f.dias, Trades: f.trades, Funded: f.funded ? f.funded.estado : '', Retiros: f.funded ? f.funded.retiros : '', Cobrado: f.funded ? r2(f.funded.neto) : '',
+            'Cobró (comprando hasta cobrar)': f.cobro.cobro ? 'sí' : 'sin datos', 'Challenges hasta cobrar': f.cobro.challenges, 'Gasto hasta cobrar': f.cobro.gasto, 'Días hasta cobrar': f.cobro.dias ?? '' }));
         const reglas = Object.entries({ ...ultimo.reglas, ...Object.fromEntries(Object.entries(ultimo.tamano).map(([k, v]) => ['tamano.' + k, v])) }).map(([k, v]) => ({ Regla: k, Valor: v }));
+        const k = ultimo.kpis, s = ultimo.arranques.resumen, hc = s.hastaCobro;
+        const resumen = [
+            ['Pass rate (arranques)', s.passRate], ['Funded → primer cobro (arranques)', s.tasaPrimerRetiro], ['Challenge → cobro (arranques)', s.challengeAPago],
+            ['Costo por pase', s.costoPorPase], ['Costo por funded que cobra', s.costoPorPago], ['EV por intento', s.evPorIntento],
+            ['Carrera: challenge → cobro', k.challengeAPago], ['Carrera: costo por funded que cobra', k.costoPorFundedCobrada],
+            ['Carrera: gasto', k.gasto], ['Carrera: retiros cobrados', k.retiros], ['Carrera: neto', k.roi],
+            ['Máx. de tu bolsillo', k.maxBolsillo], ['Recuperado el', k.recuperoDia || ''], ['Días hasta recuperar', k.diasHastaRecupero ?? ''],
+            ['Racha máx. challenges fallidos (carrera)', k.rachaMaxFallidos], ['Máx. gastado antes de un pase', k.maxGastoAntesPase], ['Máx. gastado antes de un cobro', k.maxGastoAntesCobro],
+            ['Arranques que cobraron', hc.cobraron], ['Arranques sin datos para cobrar', hc.sinResolver], ['Mediana challenges hasta cobrar', hc.challenges.mediana],
+            ['Mediana gasto hasta cobrar', hc.gasto.mediana], ['P90 gasto hasta cobrar', hc.gasto.p90], ['Peor gasto hasta cobrar', hc.gasto.max], ['Mediana días hasta cobrar', hc.diasCalendario],
+        ].map(([Métrica, v]) => ({ Métrica, Valor: typeof v === 'number' ? r2(v) : v ?? '' }));
         const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(resumen), 'Resumen');
         XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(cuentas), 'Cuentas');
         XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(trades), 'Trades');
         XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(retiros.length ? retiros : [{ Cuenta: 'sin retiros' }]), 'Retiros');
@@ -661,7 +706,7 @@ async function descargarExcel() {
     ]);
     let local = null;
     try { local = JSON.parse(localStorage.getItem('accionesFondeoForm') || 'null'); } catch (_) {}
-    renderCampos({ ...DEF.reglas, ...(local && local.reglas || {}) }, { ...DEF.tamano, ...(local && local.tamano || {}) });
+    renderCampos(completarReglas(local && local.reglas), { ...DEF.tamano, ...(local && local.tamano || {}) });
     await Promise.all([cargarFuentes(), refrescarReglas(local && local.nombreReglas)]);
     if (local && local.fuente && [...$('sel-fuente').options].some(o => o.value === local.fuente)) $('sel-fuente').value = local.fuente;
     $('sel-fuente').onchange = onFuente;
