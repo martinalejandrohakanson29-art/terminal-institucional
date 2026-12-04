@@ -3955,7 +3955,8 @@ app.get('/api/acciones/estrategias', autenticar, (req, res) => {
 });
 // Corre el backtest de una estrategia NQ sobre un activo de /acciones. Lo usan /backtest y
 // /fondeo. Lanza Error con .status para los errores de validación.
-async function backtestAcciones(body) {
+// velas (opcional): { dias, desdeTs, filas } ya leídas, para correr varias variantes sin releer la BD.
+async function backtestAcciones(body, velas = null) {
     const activo = getActivo(body && body.activo);
     if (!activo) throw Object.assign(new Error('Activo desconocido.'), { status: 400 });
     const estrategia = String(body.estrategia || '');
@@ -3965,12 +3966,7 @@ async function backtestAcciones(body) {
     }
     backtestsActivos++;
     try {
-        const dias = Math.min(Math.max(parseInt(body.lookbackDays) || 30, 1), 800);
-        const desdeTs = Date.now() - dias * 86400000;
-        // 7 días extra de calentamiento: la EMA 50 de 1h necesita ~50 velas horarias (más fines
-        // de semana sin mercado en la primera parte del histórico).
-        const filas = await servicioActivos.filas1m(activo, desdeTs - 7 * 86400000);
-        if (!filas.length) throw new Error(`Todavía no hay velas de ${activo.nombre} en la BD.`);
+        const { dias, desdeTs, filas } = velas || await velasAcciones(activo, body.lookbackDays);
         const r = estrategiasNQ.correrBacktest(estrategia, filas, { ...body, desdeTs });
         if (filas[0][0] > desdeTs) {
             r.warnings.push(`El histórico de ${activo.nombre} empieza el ${new Date(filas[0][0]).toISOString().slice(0, 10)}: el período pedido (${dias} días) se recortó a lo disponible.`);
@@ -3982,6 +3978,15 @@ async function backtestAcciones(body) {
     } finally {
         backtestsActivos--;
     }
+}
+async function velasAcciones(activo, lookbackDays) {
+    const dias = Math.min(Math.max(parseInt(lookbackDays) || 30, 1), 800);
+    const desdeTs = Date.now() - dias * 86400000;
+    // 7 días extra de calentamiento: la EMA 50 de 1h necesita ~50 velas horarias (más fines
+    // de semana sin mercado en la primera parte del histórico).
+    const filas = await servicioActivos.filas1m(activo, desdeTs - 7 * 86400000);
+    if (!filas.length) throw new Error(`Todavía no hay velas de ${activo.nombre} en la BD.`);
+    return { dias, desdeTs, filas };
 }
 app.post('/api/acciones/backtest', autenticar, async (req, res) => {
     try {
@@ -3998,7 +4003,7 @@ app.post('/api/acciones/backtest', autenticar, async (req, res) => {
 // backtest (comisión %, slippage %, funding) se anulan: los de futuros van en "tamano".
 const fondeoSim = require('./lib/fondeo-sim');
 app.get('/api/acciones/fondeo/defaults', autenticar, (req, res) => {
-    res.json({ reglas: fondeoSim.REGLAS_DEFAULT, tamano: fondeoSim.TAMANO_DEFAULT, montecarlo: fondeoSim.MC_DEFAULT, combinacion: fondeoSim.COMB_DEFAULT, zonas: importarTV.ZONAS });
+    res.json({ reglas: fondeoSim.REGLAS_DEFAULT, tamano: fondeoSim.TAMANO_DEFAULT, montecarlo: fondeoSim.MC_DEFAULT, combinacion: fondeoSim.COMB_DEFAULT, walkforward: walkforward.WF_DEFAULT, zonas: importarTV.ZONAS });
 });
 // Una fuente de trades: backtest de una estrategia NQ sobre velas de BingX, o CSV de TradingView
 // importado. Devuelve los trades en el formato del backtest (con baseQty por trade).
@@ -4041,6 +4046,77 @@ app.post('/api/acciones/fondeo', autenticar, async (req, res) => {
         });
     } catch (e) {
         if (!e.status) console.error('Error simulación fondeo:', e.message);
+        res.status(e.status || 400).json({ error: e.message });
+    }
+});
+
+// ── Walk-forward (lib/walkforward.js) ──
+// Candidatos = las fuentes pedidas; a las del backtest se les puede variar hasta 2 parámetros
+// (grilla). Elige en cada ventana de entrenamiento y opera la de prueba; sobre los trades
+// fuera de muestra corre la carrera de fondeo, los arranques y (opcional) el Monte Carlo.
+const walkforward = require('./lib/walkforward');
+const MAX_CANDIDATOS_WF = 40;
+function combinacionesGrilla(grilla, defaults) {
+    const ejes = (Array.isArray(grilla) ? grilla : []).slice(0, 2)
+        .filter(g => g && Object.prototype.hasOwnProperty.call(defaults, g.clave) && Array.isArray(g.valores) && g.valores.length)
+        .map(g => ({ clave: g.clave, valores: [...new Set(g.valores.map(v => typeof defaults[g.clave] === 'number' ? Number(v) : typeof defaults[g.clave] === 'boolean' ? v === true || v === 'true' : String(v)))]
+            .filter(v => typeof v !== 'number' || Number.isFinite(v)).slice(0, 20) }));
+    let combos = [{}];
+    for (const e of ejes) combos = combos.flatMap(c => e.valores.map(v => ({ ...c, [e.clave]: v })));
+    return combos;
+}
+app.post('/api/acciones/fondeo/walkforward', autenticar, async (req, res) => {
+    const body = req.body || {};
+    try {
+        const pedidas = (Array.isArray(body.fuentes) ? body.fuentes : []).slice(0, 8);
+        if (!pedidas.length) return res.status(400).json({ error: 'Elegí al menos una fuente.' });
+        const R = fondeoSim.normalizarReglas(body.reglas), T = fondeoSim.normalizarTamano(body.tamano);
+        const cierreForzado = !!R.cierreForzado;
+        // Variantes a correr.
+        const tareas = [];
+        for (const f of pedidas) {
+            if (f.tipo === 'csv') { tareas.push({ f }); continue; }
+            const defaults = estrategiasNQ.DEFAULTS[f.estrategia];
+            if (!defaults) return res.status(400).json({ error: `Estrategia desconocida en "${f.nombre}".` });
+            for (const c of combinacionesGrilla(body.grilla, defaults)) tareas.push({ f, variante: c });
+        }
+        if (tareas.length > MAX_CANDIDATOS_WF) return res.status(400).json({ error: `La grilla genera ${tareas.length} candidatos; el máximo es ${MAX_CANDIDATOS_WF}.` });
+        const candidatos = [], rangos = [];
+        let velas = null;
+        for (const t of tareas) {
+            const nombreVar = t.variante && Object.keys(t.variante).length ? ' · ' + Object.entries(t.variante).map(([k, v]) => `${k}=${v}`).join(', ') : '';
+            if (!t.variante) {
+                const x = await cargarFuenteFondeo(t.f, body, cierreForzado);
+                candidatos.push({ nombre: x.nombre, trades: fondeoSim.aFuturos(x.trades, T, R.corteDia, 1) }); rangos.push(x.rango);
+                continue;
+            }
+            if (!velas) velas = await velasAcciones(getActivo(body.activo) || getActivo('NASDAQ100'), body.lookbackDays);
+            const bt = await backtestAcciones({ activo: body.activo, estrategia: t.f.estrategia, params: { ...(t.f.params || {}), ...t.variante }, lookbackDays: body.lookbackDays,
+                commission: 0, slippagePerc: 0, fundingPerc: 0, initialCapital: 100000, posicionTipo: 'monto_fijo', posicionValor: 1000, cierreForzado }, velas);
+            const baseQty = bt.estrategia.id === 'nq_ema' ? (bt.params.baseQty || 1) : 1;
+            candidatos.push({ nombre: (t.f.nombre || bt.estrategia.nombre) + nombreVar, trades: fondeoSim.aFuturos(bt.trades.map(x => ({ ...x, baseQty })), T, R.corteDia, 1) });
+            rangos.push({ desde: Math.max(velas.desdeTs, bt.velas.desde), hasta: bt.velas.hasta });
+            await new Promise(r => setImmediate(r));   // no bloquear el servidor entre variantes
+        }
+        // Período común a todos los candidatos (y desde/hasta de la combinación, si vienen).
+        const cb = fondeoSim.normalizarComb(body.combinacion || {});
+        let desde = Math.max(...rangos.map(r => r.desde)), hasta = Math.min(...rangos.map(r => r.hasta));
+        if (cb.desde) desde = Math.max(desde, Date.parse(cb.desde + 'T03:00:00Z'));
+        if (cb.hasta) hasta = Math.min(hasta, Date.parse(cb.hasta + 'T03:00:00Z') + 86400000 - 1);
+        if (!(hasta > desde)) return res.status(400).json({ error: 'Las fuentes no comparten un período en común.' });
+        const dD = fondeoSim.diaDe(desde, R.corteDia), dH = fondeoSim.diaDe(hasta, R.corteDia);
+        candidatos.forEach(c => { c.trades = c.trades.filter(t => t.dia >= dD && t.dia <= dH); });
+        const wf = walkforward.walkforward(candidatos, body.walkforward || {}, R, { desde, hasta });
+        // Fondeo sobre los trades fuera de muestra.
+        const oos = wf.tradesOOS;
+        delete wf.tradesOOS;
+        const carrera = fondeoSim.simularCarrera(oos, R, true);
+        const arranques = fondeoSim.analizarArranques(oos, R);
+        const primeraPrueba = wf.pliegues.length ? Date.parse(wf.pliegues[0].prueba.desde + 'T03:00:00Z') : desde;
+        const mc = body.montecarlo && oos.length ? fondeoSim.montecarlo(oos, R, body.montecarlo, { desde: primeraPrueba, hasta }) : null;
+        res.json({ ...wf, reglas: R, tamano: T, fondeo: { kpis: carrera.kpis, arranques: arranques.resumen, montecarlo: mc } });
+    } catch (e) {
+        if (!e.status) console.error('Error walk-forward:', e.message);
         res.status(e.status || 400).json({ error: e.message });
     }
 });

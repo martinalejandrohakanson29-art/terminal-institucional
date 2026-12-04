@@ -111,6 +111,12 @@
         .lista-fuentes .fu button { background: none; border: none; color: var(--sub); cursor: pointer; padding: 0 3px; font-size: 12px; }
         .lista-fuentes .fu button:hover { color: var(--txt); }
         .lista-fuentes .vacia { color: var(--mute); font-size: 11px; }
+        .wf-form { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: flex-end; }
+        .wf-campo { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--sub); }
+        .wf-campo .form-input, .wf-campo .form-select { width: 150px; }
+        .wf-campo input.valores { width: 220px; }
+        #wf-res { margin-top: 14px; }
+        tr.elegido td { background: rgba(31,111,255,.08); }
         .badge { display: inline-block; padding: 1px 6px; border-radius: 3px; font-size: 10px; font-weight: 700; }
         .b-long { background: rgba(35,224,127,.12); color: var(--verde); } .b-short { background: rgba(255,77,94,.12); color: var(--rojo); }
 
@@ -215,6 +221,23 @@
                 <div>Elegí una estrategia guardada del backtest, ajustá las reglas de la cuenta<br>y tocá <b>Simular cuenta fondeada</b>.</div>
             </div>
         </div>
+        <div class="seccion">Walk-forward <span class="extra">— ¿la elección hecha con el pasado funciona en el período siguiente?</span></div>
+        <div class="caja">
+            <div class="wf-form">
+                <div class="wf-campo"><label>Entrenamiento (meses)</label><input id="wf-entrenamientoMeses" class="form-input" type="number" min="1" max="36" value="6"></div>
+                <div class="wf-campo"><label>Prueba (meses)</label><input id="wf-pruebaMeses" class="form-input" type="number" min="1" max="24" value="3"></div>
+                <div class="wf-campo"><label>Ventana</label><select id="wf-modo" class="form-select"><option value="deslizante">Deslizante</option><option value="anclado">Anclada (crece desde el inicio)</option></select></div>
+                <div class="wf-campo"><label>Elegir por</label><select id="wf-objetivo" class="form-select"><option value="pnl">P&amp;L neto</option><option value="pf">Profit factor</option><option value="expectativa">Expectativa por trade</option><option value="ev">EV de fondeo por intento</option></select></div>
+                <div class="wf-campo"><label>Mín. trades para elegir</label><input id="wf-minTrades" class="form-input" type="number" min="0" value="10"></div>
+            </div>
+            <div class="wf-form" id="wf-grilla"></div>
+            <div style="display:flex;gap:10px;align-items:center;margin-top:8px;">
+                <button id="btn-wf" class="btn btn-azul" onclick="correrWF()">▶ Correr walk-forward</button>
+                <span class="nota" style="margin:0;">Candidatos = las fuentes de la lista (o la elegida) × la grilla. Cada variante del backtest tarda ~1 s. La combinación (máx. posiciones) no se aplica: cada candidato se evalúa solo.</span>
+            </div>
+            <div id="wf-res"></div>
+        </div>
+
         <div class="seccion">Comparativa de estrategias <span class="extra">— se acumula con cada simulación</span>
             <button class="btn btn-sm" style="margin-left:auto;" onclick="borrarComparativa()">Limpiar</button></div>
         <div id="comparativa" class="lista"></div>
@@ -422,6 +445,7 @@ function onFuente() {
     $('nota-fuente').innerHTML = f.tipo === 'csv'
         ? `CSV de TradingView: ${f.resumen.posiciones} posiciones (${f.resumen.agregados} agregados) del ${fDiaTs(f.resumen.desde)} al ${fDiaTs(f.resumen.hasta)}. Usa todo el archivo (recortá con Desde/Hasta).`
         : `Usa los parámetros de entrada/salida de la estrategia sobre velas de BingX; capital, tamaño y comisiones del backtest se reemplazan por contratos de futuros (abajo).`;
+    if (!fuentes.length && catalogo) renderGrillaWF();
 }
 function agregarFuente() {
     const f = fuenteSeleccionada();
@@ -429,10 +453,10 @@ function agregarFuente() {
     if (fuentes.length >= 8) return alert('Máximo 8 fuentes.');
     if (fuentes.some(x => x.tipo === f.tipo && x.nombre === f.nombre && (x.id || 0) === (f.id || 0))) return;
     delete f.resumen; delete f.dias;
-    fuentes.push(f); renderFuentes(); guardarLocal();
+    fuentes.push(f); renderFuentes(); renderGrillaWF(); guardarLocal();
 }
 function moverFuente(i, d) { const j = i + d; if (j < 0 || j >= fuentes.length) return; [fuentes[i], fuentes[j]] = [fuentes[j], fuentes[i]]; renderFuentes(); guardarLocal(); }
-function quitarFuente(i) { fuentes.splice(i, 1); renderFuentes(); guardarLocal(); }
+function quitarFuente(i) { fuentes.splice(i, 1); renderFuentes(); renderGrillaWF(); guardarLocal(); }
 function renderFuentes() {
     $('lista-fuentes').innerHTML = fuentes.length ? fuentes.map((f, i) => `<div class="fu"><span class="pr">${i + 1}</span><span class="nm" title="${escHtml(f.nombre)}">${f.tipo === 'csv' ? '📄 ' : '⚙️ '}${escHtml(f.nombre)}</span>
         <button onclick="moverFuente(${i},-1)" title="Más prioridad">▲</button><button onclick="moverFuente(${i},1)" title="Menos prioridad">▼</button><button onclick="quitarFuente(${i})" title="Quitar">✕</button></div>`).join('')
@@ -497,7 +521,7 @@ function aplicarMC(m) {
     for (const [k, id] of Object.entries(CAMPOS_MC)) if (m[k] != null) $(id).value = m[k];
 }
 function guardarLocal() {
-    try { localStorage.setItem('accionesFondeoForm', JSON.stringify({ ...leerReglas(), mc: leerMC(), comb: leerComb(), fuentes, fuente: $('sel-fuente').value, dias: $('g-dias').value, nombreReglas: $('reglas-nombre').value })); } catch (_) {}
+    try { localStorage.setItem('accionesFondeoForm', JSON.stringify({ ...leerReglas(), mc: leerMC(), comb: leerComb(), wf: leerWF(), fuentes, fuente: $('sel-fuente').value, dias: $('g-dias').value, nombreReglas: $('reglas-nombre').value })); } catch (_) {}
 }
 
 // ── Simulación ───────────────────────────────────────────────────────
@@ -686,6 +710,126 @@ function htmlFuentes() {
     return `<div class="seccion">Fuentes <span class="extra">— período simulado ${periodo}${cb && cb.maxAbiertas ? ` · máx. ${cb.maxAbiertas} posición(es) a la vez` : ''}</span></div>
     <div class="caja"><table class="tbl"><thead><tr><th>Fuente (prioridad)</th><th>Datos</th><th class="num">Trades en el período</th><th class="num">Operados</th><th class="num">Omitidos</th><th class="num">Win rate</th><th class="num">P&amp;L futuros</th><th class="num">Peor día</th></tr></thead><tbody>${filas}</tbody></table>
     ${corr.length ? `<div class="nota" style="margin-top:8px;">Correlación del P&amp;L diario: ${corr.map(c => `${c.a + 1}↔${c.b + 1} <b class="${c.r > .5 ? 'neg' : c.r > .25 ? 'amb' : 'pos'}">${c.r.toFixed(2)}</b>`).join(' · ')} — cuanto más baja, más se compensan los días malos.</div>` : ''}</div>`;
+}
+
+// ── Walk-forward ─────────────────────────────────────────────────────
+const CAMPOS_WF = ['entrenamientoMeses', 'pruebaMeses', 'modo', 'objetivo', 'minTrades'];
+let wfGrillaGuardada = null, ultimoWF = null;
+function leerWF() {
+    const w = {};
+    for (const k of CAMPOS_WF) { const el = $('wf-' + k); w[k] = el.type === 'number' ? Number(el.value) : el.value; }
+    w.grilla = [1, 2].map(n => ({ clave: ($('wf-p' + n) || {}).value || '', texto: ($('wf-v' + n) || {}).value || '' })).filter(g => g.clave);
+    return w;
+}
+function aplicarWF(w) {
+    if (!w) return;
+    for (const k of CAMPOS_WF) if (w[k] != null) $('wf-' + k).value = w[k];
+    wfGrillaGuardada = w.grilla || null;
+}
+// Parámetros variables: los numéricos de la estrategia de la primera fuente del backtest.
+function renderGrillaWF() {
+    const bt = fuentesASimular().find(f => f.tipo === 'backtest');
+    if (!bt || !catalogo) { $('wf-grilla').innerHTML = '<div class="nota" style="margin:6px 0 0;">Sin fuentes del backtest: los candidatos son los CSV de la lista (por ejemplo, las variantes que exportaste de TradingView).</div>'; return; }
+    const prev = leerGrillaActual() || wfGrillaGuardada || [];
+    const def = (catalogo.estrategias.find(e => e.id === bt.estrategia) || {}).defaults || {};
+    const claves = Object.keys(def).filter(k => typeof def[k] === 'number');
+    const actual = k => bt.params && bt.params[k] != null ? bt.params[k] : def[k];
+    $('wf-grilla').innerHTML = [1, 2].map(n => {
+        const g = prev[n - 1] || {};
+        return `<div class="wf-campo"><label>Variar parámetro ${n}</label><select id="wf-p${n}" class="form-select" onchange="sugerirValoresWF(${n})"><option value="">—</option>${claves.map(k => `<option value="${k}" ${g.clave === k ? 'selected' : ''}>${k} (${actual(k)})</option>`).join('')}</select></div>
+            <div class="wf-campo"><label>Valores (separados por coma)</label><input id="wf-v${n}" class="form-input valores" type="text" value="${escHtml(g.texto || '')}" placeholder="ej. 0.5, 0.7, 0.9"></div>`;
+    }).join('') + `<div class="nota" style="margin:0;align-self:center;">Se aplica a las fuentes del backtest (${escHtml(nomEst(bt.estrategia))}); máximo 40 candidatos.</div>`;
+}
+function leerGrillaActual() { if (!$('wf-p1')) return null; return [1, 2].map(n => ({ clave: $('wf-p' + n).value, texto: $('wf-v' + n).value })); }
+function sugerirValoresWF(n) {
+    const k = $('wf-p' + n).value, bt = fuentesASimular().find(f => f.tipo === 'backtest');
+    if (!k || !bt || $('wf-v' + n).value.trim()) return;
+    const def = (catalogo.estrategias.find(e => e.id === bt.estrategia) || {}).defaults || {};
+    const v = Number(bt.params && bt.params[k] != null ? bt.params[k] : def[k]);
+    const paso = Number.isInteger(v) && Math.abs(v) >= 10 ? Math.max(1, Math.round(Math.abs(v) * 0.15)) : Math.abs(v) * 0.2 || 0.1;
+    const r = x => Number.isInteger(v) && Math.abs(v) >= 10 ? Math.round(x) : Math.round(x * 1000) / 1000;
+    $('wf-v' + n).value = [v - 2 * paso, v - paso, v, v + paso, v + 2 * paso].filter(x => x > 0).map(r).join(', ');
+}
+async function correrWF() {
+    const lista = fuentesASimular();
+    if (!lista.length) return alert('Elegí una fuente de trades.');
+    const w = leerWF();
+    const grilla = w.grilla.map(g => ({ clave: g.clave, valores: g.texto.split(/[,;\s]+/).map(x => x.trim()).filter(Boolean) })).filter(g => g.valores.length);
+    const nBt = lista.filter(f => f.tipo === 'backtest').length;
+    const n = lista.length - nBt + nBt * grilla.reduce((a, g) => a * g.valores.length, 1);
+    if (n < 2 && !confirm('Con un solo candidato no hay nada que elegir: el walk-forward solo muestra si los resultados se sostienen período a período. ¿Seguir?')) return;
+    if (n > 40) return alert(`La grilla genera ${n} candidatos; el máximo es 40.`);
+    guardarLocal();
+    const { reglas, tamano } = leerReglas(), mc = leerMC();
+    const body = { activo: ACTIVO, fuentes: lista, lookbackDays: Number($('g-dias').value), reglas, tamano, combinacion: leerComb(), grilla,
+        walkforward: Object.fromEntries(CAMPOS_WF.map(k => [k, w[k]])), montecarlo: mc.on ? { ...mc, simulaciones: Math.min(mc.simulaciones, 5000) } : null };
+    const btn = $('btn-wf');
+    btn.disabled = true; btn.textContent = `⏳ Corriendo ${n} candidato(s)…`;
+    $('wf-res').innerHTML = `<div class="loading-msg">Corriendo ${n} candidato(s) y las ventanas de entrenamiento/prueba…${nBt ? ` (~${Math.ceil(n * 1.2)} s)` : ''}</div>`;
+    try {
+        const r = await fetch('/api/acciones/fondeo/walkforward', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(body) });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+        ultimoWF = d;
+        $('wf-res').innerHTML = htmlWF(d);
+    } catch (e) {
+        $('wf-res').innerHTML = `<div class="loading-msg neg">Error: ${escHtml(e.message)}</div>`;
+    } finally { btn.disabled = false; btn.textContent = '▶ Correr walk-forward'; }
+}
+function htmlWF(d) {
+    const s = d.resumen, o = d.opciones, fo = d.fondeo, a = fo.arranques, m = fo.montecarlo;
+    const lblObj = { pnl: 'P&L neto', pf: 'profit factor', expectativa: 'expectativa', ev: 'EV de fondeo' }[o.objetivo];
+    const ef = s.eficiencia, colEf = ef == null ? 'neu' : ef >= .7 ? 'pos' : ef >= .4 ? 'amb' : 'neg';
+    const sp = s.spearmanMedio, colSp = sp == null ? 'neu' : sp >= .3 ? 'pos' : sp >= .1 ? 'amb' : 'neg';
+    const veredicto = ef == null ? 'El entrenamiento elegido no ganó plata: no hay eficiencia que medir.'
+        : ef >= .7 && (sp == null || sp >= .2) ? 'Lo elegido con el pasado sigue funcionando bastante parecido en el período siguiente: buena señal.'
+        : ef >= .4 ? 'Fuera de muestra rinde bastante menos que en el entrenamiento: parte del resultado es ajuste al pasado.'
+        : 'Fuera de muestra rinde muy por debajo del entrenamiento: lo que se ve en el backtest es en gran parte sobreajuste.';
+    const pf = v => v == null ? '—' : v === Infinity || v === null ? '∞' : Number(v).toFixed(2);
+    const filasP = d.pliegues.map((p, i) => `<tr><td>${i + 1}</td><td>${fDia(p.entrenamiento.desde)} → ${fDia(p.entrenamiento.hasta)}</td><td>${fDia(p.prueba.desde)} → ${fDia(p.prueba.hasta)}${p.prueba.parcial ? ' <span style="color:var(--mute)">(parcial)</span>' : ''}</td>
+        <td>${p.nombre ? escHtml(p.nombre) : '<span style="color:var(--mute)">ninguno con el mínimo de trades</span>'}</td>
+        <td class="num">${p.train ? `${p.train.n} · <span class="${cls(p.train.pnl)}">${usdS(p.train.pnl)}</span>` : '—'}</td>
+        <td class="num">${p.test ? `${p.test.n} · <b class="${cls(p.test.pnl)}">${usdS(p.test.pnl)}</b>` : '—'}</td>
+        <td class="num ${cls(p.retro.pnl)}">${usdS(p.retro.pnl)}</td><td class="num">${p.spearman == null ? '—' : p.spearman.toFixed(2)}</td></tr>`).join('');
+    const cands = d.candidatos.map((c, i) => [c, i]).sort((x, y) => y[0].total.pnl - x[0].total.pnl);
+    const filasC = cands.map(([c, i]) => `<tr class="${i === d.mejorRetro.idx ? 'elegido' : ''}"><td>${escHtml(c.nombre)}${i === d.mejorRetro.idx ? ' <span class="estado azul">mejor en retrospectiva</span>' : ''}</td><td class="num">${c.total.n}</td>
+        <td class="num ${cls(c.total.pnl)}">${usdS(c.total.pnl)}</td><td class="num">${pf(c.total.pf)}</td><td class="num">${pct(c.total.winRate, 1)}</td><td class="num neg">${usd(c.total.maxDD)}</td><td class="num">${c.elegido || ''}</td></tr>`).join('');
+    return `<div class="msg-estado ${colEf === 'pos' ? 'ok' : colEf === 'neg' ? 'mal' : 'info'}">${veredicto}</div>
+    <div class="grid-stats">
+        <div class="mini"><div class="lbl">Eficiencia walk-forward</div><div class="val ${colEf}">${ef == null ? '—' : (ef * 100).toFixed(0) + '%'}</div><div class="det">$/día fuera de muestra ÷ $/día en entrenamiento (${s.pnlDiaOOS != null ? usdS(s.pnlDiaOOS, 1) : '—'} vs ${s.pnlDiaIS != null ? usdS(s.pnlDiaIS, 1) : '—'})</div></div>
+        <div class="mini"><div class="lbl">P&amp;L fuera de muestra</div><div class="val ${cls(s.pnlOOS)}">${usdS(s.pnlOOS)}</div><div class="det">${s.oos.n} trades · PF ${pf(s.oos.pf)} · máx DD ${usd(s.oos.maxDD)}</div></div>
+        <div class="mini"><div class="lbl">Pruebas en positivo</div><div class="val ${s.plieguesPositivos / Math.max(1, s.pliegues - s.sinEleccion) >= .6 ? 'pos' : 'amb'}">${s.plieguesPositivos}/${s.pliegues - s.sinEleccion}</div><div class="det">${s.sinEleccion ? `${s.sinEleccion} sin candidato con el mínimo de trades` : `${s.pliegues} ventanas de ${o.pruebaMeses} mes(es)`}</div></div>
+        <div class="mini"><div class="lbl">Ranking entrena → prueba</div><div class="val ${colSp}">${sp == null ? '—' : sp.toFixed(2)}</div><div class="det">Spearman medio: ~0 = el mejor del pasado no es mejor después</div></div>
+        <div class="mini"><div class="lbl">Mejor en retrospectiva</div><div class="val ${cls(s.pnlRetro)}">${usdS(s.pnlRetro)}</div><div class="det">en las mismas pruebas, eligiendo mirando el futuro</div></div>
+    </div>
+    <div class="seccion" style="margin-top:4px;">Fondeo con los trades fuera de muestra</div>
+    <div class="grid-stats">
+        <div class="mini"><div class="lbl">Pass rate</div><div class="val ${a.passRate >= .5 ? 'pos' : 'amb'}">${pct(a.passRate, 1)}</div><div class="det">arranques · ${a.terminados} terminados de ${a.arranques}</div></div>
+        <div class="mini"><div class="lbl">Challenge → cobro</div><div class="val ${a.challengeAPago >= .5 ? 'pos' : 'amb'}">${pct(a.challengeAPago, 1)}</div><div class="det">funded que cobra ${pct(a.tasaPrimerRetiro)}</div></div>
+        <div class="mini"><div class="lbl">EV por intento</div><div class="val ${cls(a.evPorIntento || 0)}">${a.evPorIntento != null ? usdS(a.evPorIntento) : '—'}</div><div class="det">costo por funded que cobra ${a.costoPorPago != null ? usd(a.costoPorPago) : '—'}</div></div>
+        <div class="mini"><div class="lbl">Carrera</div><div class="val ${cls(fo.kpis.roi)}">${usdS(fo.kpis.roi)}</div><div class="det">${fo.kpis.challenges} challenge(s) · ${fo.kpis.cantRetiros} retiro(s) · bolsillo ${usd(fo.kpis.maxBolsillo)}</div></div>
+        ${m && !m.error ? `<div class="mini"><div class="lbl">Monte Carlo</div><div class="val ${cls(m.neto.p50)}">${usdS(m.neto.p50)}</div><div class="det">mediana · cobra ${pct(m.probCobro)} · P5 ${usdS(m.neto.p5)}</div></div>` : ''}
+    </div>
+    <div class="caja">${svgWF(d)}</div>
+    <div class="scroll-tbl" style="margin-bottom:12px;"><table class="tbl"><thead><tr><th>#</th><th>Entrenamiento</th><th>Prueba</th><th>Elegido (por ${lblObj})</th><th class="num">Entren.: trades · P&amp;L</th><th class="num">Prueba: trades · P&amp;L</th><th class="num">Mejor retro en la prueba</th><th class="num">Spearman</th></tr></thead><tbody>${filasP}</tbody></table></div>
+    <div class="scroll-tbl"><table class="tbl"><thead><tr><th>Candidato</th><th class="num">Trades</th><th class="num">P&amp;L período</th><th class="num">PF</th><th class="num">Win rate</th><th class="num">Máx DD</th><th class="num">Veces elegido</th></tr></thead><tbody>${filasC}</tbody></table></div>
+    <div class="nota" style="margin-top:8px;">Período ${fDia(d.inicio)} → ${fDia(d.fin)}. El "mejor en retrospectiva" es lo que se ve al optimizar sobre todo el histórico: la diferencia con el fuera de muestra es cuánto infla el backtest elegir mirando el futuro. Con pocas pruebas o pocos trades por prueba, estos números son ruidosos.</div>`;
+}
+function svgWF(d) {
+    const A = d.curvas.oos, B = d.curvas.retro;
+    if (!A.length && !B.length) return '<div class="nota">Sin trades fuera de muestra.</div>';
+    const dias = [...new Set([...A, ...B].map(x => x.dia))].sort(), t0 = Date.parse(dias[0]), t1 = Date.parse(dias[dias.length - 1]) || t0 + 1;
+    const vs = [0, ...A.map(x => x.v), ...B.map(x => x.v)], mn = Math.min(...vs), mx = Math.max(...vs), rg = mx - mn || 1;
+    const W = 1000, H = 190, P = 50, X = dd => P + (Date.parse(dd) - t0) / ((t1 - t0) || 1) * (W - P - 8), Y = v => 10 + (mx - v) / rg * (H - 30);
+    const linea = (c, col, dash) => c.length ? `<path d="M${X(c[0].dia)},${Y(0)} ${c.map(x => `H${X(x.dia).toFixed(1)} V${Y(x.v).toFixed(1)}`).join(' ')}" fill="none" stroke="${col}" stroke-width="2" ${dash ? 'stroke-dasharray="5 4"' : ''}/>` : '';
+    const marcas = d.pliegues.map(p => p.prueba.desde).filter(x => Date.parse(x) >= t0 && Date.parse(x) <= t1).map(x => `<line x1="${X(x)}" x2="${X(x)}" y1="10" y2="${H - 20}" stroke="#232a33"/>`).join('');
+    return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:190px;">${marcas}
+        <line x1="${P}" x2="${W - 8}" y1="${Y(0)}" y2="${Y(0)}" stroke="#313844" stroke-dasharray="4 4"/>
+        ${linea(B, '#6b7480', true)}${linea(A, '#1f6fff', false)}
+        <text x="${P - 6}" y="${Y(mx) + 4}" fill="#6b7480" font-size="11" text-anchor="end">${usdS(mx)}</text>
+        <text x="${P - 6}" y="${Y(mn) + 4}" fill="#6b7480" font-size="11" text-anchor="end">${usdS(mn)}</text>
+        <text x="${P}" y="${H - 4}" fill="#6b7480" font-size="11">P&amp;L acumulado en las pruebas: <tspan fill="#3b82ff">walk-forward</tspan> · <tspan fill="#9aa4b2">mejor en retrospectiva (punteado)</tspan> · líneas verticales = inicio de cada prueba</text>
+    </svg>`;
 }
 
 // ── Monte Carlo ──────────────────────────────────────────────────────
@@ -904,8 +1048,10 @@ async function descargarExcel() {
     if (local && local.dias) $('g-dias').value = local.dias;
     aplicarMC(local && local.mc);
     aplicarComb(local && local.comb);
+    aplicarWF(local && local.wf);
     fuentes = (local && Array.isArray(local.fuentes) ? local.fuentes : []).filter(f => f.tipo !== 'csv' || importados.some(i => i.id === f.id));
     renderFuentes();
+    renderGrillaWF();
     if (local && local.nombreReglas) $('reglas-nombre').value = local.nombreReglas;
     renderComparativa();
 })();
