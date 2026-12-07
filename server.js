@@ -1353,7 +1353,7 @@ app.get('/api/niveles', autenticar, async (req, res) => {
 // El motor (indicadores + runBacktest) vive en lib/backtest-core.js para que el
 // optimizador lo corra sin levantar el server. Ver ese archivo para la implementación.
 const {
-    calcEMA, calcRSI, calcMACDArr, calcADX, calcATR, calcEMAangSlope, calcVWAP,
+    calcEMA, calcRSI, calcMACDArr, calcADX, calcDMI, calcATR, calcEMAangSlope, calcVWAP,
     agregarVelas1m, lookupHTF, calcCapitalEntrada, costoOperacion,
     runBacktest, normalizarParams,
 } = require('./lib/backtest-core');
@@ -2410,11 +2410,12 @@ async function procesarCuenta(row, velas, soloSalidas = false, ex = exch) {
     }
 
     if (isTW) {
-        // Include enough native history for the configured pivot and double windows.
+        // Include enough native history for the configured pivot, double and HTF trend windows.
         velas = { ...velas };
         const c = p.twConfig;
-        const needed = Math.max(800, c.pivotLeft + c.pivotRight + c.doubleMaxSeparation + 3);
-        for (const tf of new Set([c.pivotTimeframe, c.patternTimeframe])) {
+        const trendNeeded = p.twUseTrendFilter ? (p.twTrendLen || 200) + 30 : 0;
+        const needed = Math.max(800, c.pivotLeft + c.pivotRight + c.doubleMaxSeparation + 3, trendNeeded);
+        for (const tf of new Set([c.pivotTimeframe, c.patternTimeframe, ...(p.twUseTrendFilter ? [p.twTrendTf] : [])])) {
             if ((velas['bars' + tf]?.length || 0) < needed) velas['bars' + tf] = await fetchKlinesBatch(tf, needed + 1, ex);
         }
     }
@@ -2488,7 +2489,7 @@ async function procesarCuenta(row, velas, soloSalidas = false, ex = exch) {
             WHERE usuario_id=$2 AND (ultima_tw_signal_ts IS NULL OR ultima_tw_signal_ts < $1) RETURNING usuario_id`,
             [resultado.signalTs, row.usuario_id]);
         if (!claim.rows.length) return;
-    } else if (p.palancaActivo && p.palancaValor > 1) await setBinanceLeverage(ctx, p.palancaValor);
+    } else await setBinanceLeverage(ctx, p.palancaActivo && p.palancaValor > 1 ? p.palancaValor : 1);
     // BingX exige positionSide en cada orden — asegura modo One-way antes de la primera
     // entrada real de la cuenta (idempotente; ver hallazgo del 2026-07-26: error 109400).
     if (ctx.exchange === 'bingx' && arr.length === 0) { try { await asegurarConfiguracionCuenta(ctx); } catch (_) {} }
@@ -2531,7 +2532,7 @@ async function procesarCuenta(row, velas, soloSalidas = false, ex = exch) {
         }
         const fillLevels = isTW ? twLevels(resultado.event, entryRef, p) : null;
         if (fillLevels) { tpFinal = fillLevels.tp; slFinal = fillLevels.sl; }
-        const frozenStaged = isTW && p.useStagedProtection ? p.stagedLevels : null;
+        const frozenStaged = (isTW || stopType === 'Porcentaje') && p.useStagedProtection ? p.stagedLevels : null;
         const ins = await pool.query(
             `INSERT INTO auto_trading_entradas (ts, lado, precio_entrada, precio_entrada_datos, precio_tp, precio_sl, qty, stop_type, estado, usuario_id, account_id, exchange, be_trigger, be_offset, staged_levels, tw_max_hold_minutes)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'abierta', $9, $9, $10, $11, $12, $13, $14) RETURNING id`,
@@ -3124,10 +3125,28 @@ function evaluarSenal(velas, whalesArr, p, oiArr, lsArr) {
         rsiSnTs   = [...rsiSnByTs.keys()].sort((a, b) => a - b);
     }
 
-    // ADX — temporalidad configurable (1m/5m/15m/1h/4h/1d), idéntico al backtest.
+    // ADX / DMI — temporalidad y modo configurables (idéntico al backtest).
     const adxTf_sn = ['1m', '5m', '15m', '1h', '4h', '1d'].includes(p.adxTf) ? p.adxTf : '15m';
-    let adxValue = null;
-    if (adxTf_sn === '1m') {
+    const adxMode_sn = p.adxMode === 'dmi' ? 'dmi' : 'adx';
+    const dmiLen_sn = p.dmiLength || 14;
+    const adxSmooth_sn = p.adxSmoothing || 14;
+    let adxValue = null, diPlusVal_sn = null, diMinusVal_sn = null;
+    if (adxMode_sn === 'dmi') {
+        if (adxTf_sn === '1m') {
+            const d = calcDMI(bars1m.map(b => parseFloat(b[2])), bars1m.map(b => parseFloat(b[3])), c1m, dmiLen_sn, adxSmooth_sn);
+            diPlusVal_sn = d.plusDI[bars1m.length - 1];
+            diMinusVal_sn = d.minusDI[bars1m.length - 1];
+            adxValue = d.adx[bars1m.length - 1];
+        } else {
+            const barsDmi = barsPorTf_sn(adxTf_sn);
+            const d = calcDMI(barsDmi.map(b => parseFloat(b[2])), barsDmi.map(b => parseFloat(b[3])), barsDmi.map(b => parseFloat(b[4])), dmiLen_sn, adxSmooth_sn);
+            const tsArr = barsDmi.map(b => parseInt(b[6])).sort((a, b) => a - b);
+            const lastCloseTs = parseInt(bars1m[bars1m.length - 1][6]);
+            diPlusVal_sn = lookupHTF(tsArr, new Map(barsDmi.map((b, idx) => [parseInt(b[6]), d.plusDI[idx]])), lastCloseTs);
+            diMinusVal_sn = lookupHTF(tsArr, new Map(barsDmi.map((b, idx) => [parseInt(b[6]), d.minusDI[idx]])), lastCloseTs);
+            adxValue = lookupHTF(tsArr, new Map(barsDmi.map((b, idx) => [parseInt(b[6]), d.adx[idx]])), lastCloseTs);
+        }
+    } else if (adxTf_sn === '1m') {
         adxValue = calcADX(bars1m.map(b => parseFloat(b[2])), bars1m.map(b => parseFloat(b[3])), c1m)[bars1m.length - 1];
     } else {
         const barsAdx = barsPorTf_sn(adxTf_sn);
@@ -3244,8 +3263,10 @@ function evaluarSenal(velas, whalesArr, p, oiArr, lsArr) {
     const argDate  = new Date(ts - 3 * 3600000); // horario Argentina (UTC-3)
     const barHour  = argDate.getUTCHours();
     const argDay   = argDate.getUTCDay(); // 0=Dom, 6=Sáb
-    const horarioOk = barHour >= (p.startHour ?? 9) && barHour < (p.endHour ?? 20)
-                   && (p.operaFinDeSemana || (argDay !== 0 && argDay !== 6));
+    const dayOk_sn = p.useDayFilter
+        ? !!(Array.isArray(p.tradeDays) && p.tradeDays[argDay])
+        : (p.operaFinDeSemana || (argDay !== 0 && argDay !== 6));
+    const horarioOk = barHour >= (p.startHour ?? 9) && barHour < (p.endHour ?? 20) && dayOk_sn;
 
     const above     = alignVals.every(v => close > v);
     const below     = alignVals.every(v => close < v);
@@ -3299,7 +3320,60 @@ function evaluarSenal(velas, whalesArr, p, oiArr, lsArr) {
     const alignLong  = !p.useEmaAlignment || bullAlign;
     const alignShort = !p.useEmaAlignment || bearAlign;
 
-    const adxOk = !p.useADXFilter || (adxValue != null && adxValue >= (p.adxThreshold ?? 25));
+    const adxOkLong_sn  = !p.useADXFilter || (adxMode_sn === 'dmi'
+        ? (diPlusVal_sn != null && diPlusVal_sn >= (p.diPlusMin ?? 25))
+        : (adxValue != null && adxValue >= (p.adxThreshold ?? 25)));
+    const adxOkShort_sn = !p.useADXFilter || (adxMode_sn === 'dmi'
+        ? (diMinusVal_sn != null && diMinusVal_sn >= (p.diMinusMin ?? 25))
+        : (adxValue != null && adxValue >= (p.adxThreshold ?? 25)));
+
+    // EMAs multi-timeframe (grupo TW) — idéntico a lib/backtest-core.js
+    let twOkLong_sn = true, twOkShort_sn = true;
+    if (p.useTwEmasFilter === true) {
+        const high_sn = parseFloat(bar[2]), low_sn = parseFloat(bar[3]);
+        const twVals_sn = (tf, fL, mL, sL) => {
+            if (tf === '1m') return [calcEMA(c1m, fL)[i] ?? null, calcEMA(c1m, mL)[i] ?? null, calcEMA(c1m, sL)[i] ?? null];
+            const b = barsPorTf_sn(tf);
+            const cX = b.map(x => parseFloat(x[4]));
+            const tsArr = b.map(x => parseInt(x[6])).sort((a, c) => a - c);
+            return [fL, mL, sL].map(len => {
+                const e = calcEMA(cX, len);
+                return lookupHTF(tsArr, new Map(b.map((x, idx) => [parseInt(x[6]), e[idx]])), tsClose);
+            });
+        };
+        const ctf = ['1m', '5m', '15m', '1h'].includes(p.twChartTf) ? p.twChartTf : '5m';
+        const [cf, cm, cs] = twVals_sn(ctf, p.twChartFast || 21, p.twChartMid || 35, p.twChartSlow || 50);
+        if (cf == null || cm == null || cs == null) { twOkLong_sn = false; twOkShort_sn = false; }
+        else {
+            if (p.twUseAlign !== false) {
+                twOkLong_sn  = twOkLong_sn  && cf > cm && cm > cs;
+                twOkShort_sn = twOkShort_sn && cf < cm && cm < cs;
+            }
+            if (p.twUseSlowClose) {
+                twOkLong_sn  = twOkLong_sn  && close > cs;
+                twOkShort_sn = twOkShort_sn && close < cs;
+            }
+            if (p.twUsePullback) {
+                const maxD = p.twPullbackPerc ?? 0.40;
+                const dl = Math.min(Math.abs(low_sn - cf) / cf, Math.abs(low_sn - cm) / cm, Math.abs(low_sn - cs) / cs) * 100;
+                const dh = Math.min(Math.abs(high_sn - cf) / cf, Math.abs(high_sn - cm) / cm, Math.abs(high_sn - cs) / cs) * 100;
+                twOkLong_sn  = twOkLong_sn  && dl <= maxD;
+                twOkShort_sn = twOkShort_sn && dh <= maxD;
+            }
+        }
+        if (p.twUse15) {
+            const [a, b2, c2] = twVals_sn('15m', p.tw15Fast || 21, p.tw15Mid || 35, p.tw15Slow || 50);
+            const listo = a != null && b2 != null && c2 != null;
+            twOkLong_sn  = twOkLong_sn  && listo && a > b2 && b2 > c2;
+            twOkShort_sn = twOkShort_sn && listo && a < b2 && b2 < c2;
+        }
+        if (p.twUse1h) {
+            const [a, b2, c2] = twVals_sn('1h', p.tw1hFast || 21, p.tw1hMid || 35, p.tw1hSlow || 50);
+            const listo = a != null && b2 != null && c2 != null;
+            twOkLong_sn  = twOkLong_sn  && listo && a > b2 && b2 > c2;
+            twOkShort_sn = twOkShort_sn && listo && a < b2 && b2 < c2;
+        }
+    }
 
     // VWAP — dirección y/o pullback
     const vwapVal_sn = !p.useVwapFilter ? null
@@ -3384,9 +3458,9 @@ function evaluarSenal(velas, whalesArr, p, oiArr, lsArr) {
     const topSlopeOkShort_sn = !useTopSlopeFilter_sn || (topSlopeVal_sn !== null && topSlopeVal_sn < -(p.topSlopeMin ?? 0));
 
     let signal = null;
-    if (p.enableLongs !== false && horarioOk && above && alignLong && (!useRsiFilter_sn || rsiVal >= rsiLongMin_sn) && (!useMacdFilter_sn || macd5 > sig5) && nearEMA && deltaOkLong && whaleOkLong && adxOk && vwapOkLong_sn && emaAngOkLong_sn && emaTrendOkLong_sn && oiOk_sn && topOkLong_sn && retailOkLong_sn && topSlopeOkLong_sn && cvdOkLong_sn)
+    if (p.enableLongs !== false && horarioOk && above && alignLong && (!useRsiFilter_sn || rsiVal >= rsiLongMin_sn) && (!useMacdFilter_sn || macd5 > sig5) && nearEMA && deltaOkLong && whaleOkLong && adxOkLong_sn && twOkLong_sn && vwapOkLong_sn && emaAngOkLong_sn && emaTrendOkLong_sn && oiOk_sn && topOkLong_sn && retailOkLong_sn && topSlopeOkLong_sn && cvdOkLong_sn)
         signal = 'long';
-    else if (p.enableShorts !== false && horarioOk && below && alignShort && (!useRsiFilter_sn || rsiVal <= rsiShortMax_sn) && (!useMacdFilter_sn || macd5 < sig5) && nearEMA && deltaOkShort && whaleOkShort && adxOk && vwapOkShort_sn && emaAngOkShort_sn && emaTrendOkShort_sn && oiOk_sn && topOkShort_sn && retailOkShort_sn && topSlopeOkShort_sn && cvdOkShort_sn)
+    else if (p.enableShorts !== false && horarioOk && below && alignShort && (!useRsiFilter_sn || rsiVal <= rsiShortMax_sn) && (!useMacdFilter_sn || macd5 < sig5) && nearEMA && deltaOkShort && whaleOkShort && adxOkShort_sn && twOkShort_sn && vwapOkShort_sn && emaAngOkShort_sn && emaTrendOkShort_sn && oiOk_sn && topOkShort_sn && retailOkShort_sn && topSlopeOkShort_sn && cvdOkShort_sn)
         signal = 'short';
 
     const tpPerc = p.tpPerc ?? 0.5;
@@ -3419,7 +3493,7 @@ function evaluarSenal(velas, whalesArr, p, oiArr, lsArr) {
 
     return {
         signal, timestamp: ts, entry: close, tp, sl,
-        indicadores: { rsi15: rsiVal, rsiTf: rsiTf_sn, macd5, macdTf: macdTf_sn, adx: adxValue, adxTf: adxTf_sn, vwap: vwapVal_sn, vwapTf: vwapTf_sn, emaAngSlope: emaAngSlope_sn, emaAngTf: emaAngTf_sn, oiSlope: oiSlope_sn, topRatio: topRatioVal_sn, topSlope: topSlopeVal_sn, globalRatio: globRatioVal_sn, cvdSlope: cvdSlope_sn, horarioOk, above, below, nearEMA, deltaRolling, whaleDelta, alignVals }
+        indicadores: { rsi15: rsiVal, rsiTf: rsiTf_sn, macd5, macdTf: macdTf_sn, adx: adxValue, adxTf: adxTf_sn, adxMode: adxMode_sn, diPlus: diPlusVal_sn, diMinus: diMinusVal_sn, vwap: vwapVal_sn, vwapTf: vwapTf_sn, emaAngSlope: emaAngSlope_sn, emaAngTf: emaAngTf_sn, oiSlope: oiSlope_sn, topRatio: topRatioVal_sn, topSlope: topSlopeVal_sn, globalRatio: globRatioVal_sn, cvdSlope: cvdSlope_sn, horarioOk, above, below, nearEMA, deltaRolling, whaleDelta, alignVals }
     };
 }
 
@@ -3459,9 +3533,9 @@ async function tickWsppNotificaciones() {
                 fetchKlinesBatch('1m', 6000, ex),
                 fetchKlinesBatch('5m', 800, ex),
                 fetchKlinesBatch('15m', 800, ex),
-                fetchKlinesBatch('1h', 500, ex),
-                fetchKlinesBatch('4h', 500, ex),
-                fetchKlinesBatch('1d', 500, ex),
+                fetchKlinesBatch('1h', 600, ex),
+                fetchKlinesBatch('4h', 600, ex),
+                fetchKlinesBatch('1d', 600, ex),
             ]);
             // Igual que en ejecutarAutoTrading: sin esto, los filtros de delta/CVD en BingX
             // evaluarían NaN y las notificaciones nunca dispararían.
@@ -3571,9 +3645,9 @@ app.get('/api/estrategia/signal', autenticar, async (req, res) => {
             fetchKlinesBatch('1m',  6000, exVista),
             fetchKlinesBatch('5m',  800, exVista),
             fetchKlinesBatch('15m', 800, exVista),
-            fetchKlinesBatch('1h',  500, exVista),
-            fetchKlinesBatch('4h',  500, exVista),
-            fetchKlinesBatch('1d',  500, exVista),
+            fetchKlinesBatch('1h',  600, exVista),
+            fetchKlinesBatch('4h',  600, exVista),
+            fetchKlinesBatch('1d',  600, exVista),
             pool.query(
                 `SELECT EXTRACT(EPOCH FROM fecha) as ts_sec, cantidad, es_venta
                  FROM ballenas WHERE fecha >= NOW() - make_interval(mins => $1) AND cantidad >= $2 AND exchange = $3 ORDER BY fecha ASC`,
@@ -3814,7 +3888,7 @@ app.post('/api/backtest', autenticar, async (req, res) => {
         const evaluationEnd = Math.floor(Date.now() / 60000) * 60000;
         const periodStart = new Date(evaluationEnd - days * 24 * 60 * 60 * 1000);
         const isTW = p.strategyType === 'tw_mtf';
-        const warmupDays = isTW ? Math.min(60, Math.ceil(require('./lib/tw-backtest').warmupMs(p) / 86400000) + 1) : 0;
+        const warmupDays = isTW ? Math.min(90, Math.ceil(require('./lib/tw-backtest').warmupMs(p) / 86400000) + 1) : 0;
         const dataDays = days + warmupDays;
         if (isTW) { p._tradeStartTs = periodStart.getTime(); p._endTs = evaluationEnd; }
         // Exchange elegido en /estrategias (default: exchange activo si no viene o es inválido).

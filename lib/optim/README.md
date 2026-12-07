@@ -153,8 +153,12 @@ Alternativas: `--objetivo calmar` (retorno / peor drawdown) y `--objetivo profit
 ## Qué NO se optimiza
 
 Palanca, sizing, comisión, slippage, funding y capital inicial son datos de la cuenta real, no
-cosas que el optimizador deba descubrir. Se pasan por CLI (`--palanca`, `--posicion`,
-`--capital`). Dejar que el optimizador suba la palanca es apalancar ruido, no encontrar señal.
+cosas que el optimizador deba descubrir. Se pasan por CLI (`--palanca`, `--direccion`, `--posicion`,
+`--capital`, `--comision`, `--slippage`, `--funding`, `--calentamiento`). Con `--palanca 1` se opera
+sin palanca (`palancaActivo: false`), y los presets `--bloques swing` y `--bloques tw` buscan
+estrategias Intradía / Swing corto 1x en los motores `classic` y `tw_mtf` respectivamente (usando
+35 días de calentamiento por defecto para EMAs macro de `4h`/`1d`). Dejar que el optimizador suba
+la palanca es apalancar ruido, no encontrar señal.
 
 Los filtros de posicionamiento (top traders / retail / pendiente del ratio) están fuera del
 espacio de búsqueda: su histórico es mucho más corto que el de las velas y dejarlos entrar

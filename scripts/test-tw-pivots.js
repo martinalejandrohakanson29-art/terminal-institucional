@@ -118,5 +118,31 @@ test('terminal inline scripts parse and TW is wired into list and layout', () =>
     for (const match of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)) new vm.Script(match[1]);
     assert.match(html, /id: 'TW_MTF'/);
     assert.match(html, /twVisible: twState.visible/);
+    assert.match(html, /configTWTrend: \{ \.\.\.twState\.trend \}/);
     assert.match(html, /if \(twState.visible\) twStart\(\)/);
+});
+test('live chart indicator filters signals causally when HTF trend semaphore is enabled', async () => {
+    const overlays = [];
+    const status = { style: {}, textContent: '' };
+    const m15 = 15 * M;
+    const htfRows = Array.from({ length: 8 }, (_, i) => [i * m15, 200 - i * 10, 201 - i * 10, 199 - i * 10, 200 - i * 10]);
+    const pRows = Array.from({ length: 120 }, (_, i) => [i * M, 100, 101, 99, 100]);
+    pRows[118] = [118 * M, 101, 102, 98, 99];
+    pRows[119] = [119 * M, 98, 104, 97, 103];
+    const context = vm.createContext({ TWPivots: TW, console, AbortController,
+        setTimeout: () => 1, clearTimeout: () => {},
+        document: { getElementById: () => status },
+        klinecharts: { registerOverlay: () => {} },
+        chart: { removeOverlay: () => { overlays.length = 0; }, createOverlay: o => overlays.push(o) },
+        selectExchange: { value: 'binance' }, velasActuales: pRows.map(r => ({ timestamp: r[0], open: r[1], high: r[2], low: r[3], close: r[4] })),
+        renderChips: () => {},
+        fetch: async url => ({ ok: true, json: async () => url.includes('interval=15m') ? htfRows : pRows }),
+    });
+    vm.runInContext(fs.readFileSync(require.resolve('../public/tw-pivots-ui.js'), 'utf8'), context);
+    vm.runInContext('twState.visible = true; twState.config = TWPivots.normalize({pivotLeft:1,pivotRight:1,pivotTimeframe:"1m",patternTimeframe:"1m",requirePatternNearZone:false,useHammer:false,useShootingStar:false,useBearEngulfing:false}); twState.trend = twNormalizeTrend({useTrendFilter:true,trendMode:"long_only",trendTf:"15m",trendLen:5});', context);
+    await vm.runInContext('twRefresh(0)', context);
+    assert.equal(vm.runInContext('twState.result.signals.length', context), 0);
+    assert.equal(vm.runInContext('twState.trendLatest.bullOk', context), false);
+    assert.equal(vm.runInContext('twState.trendLatest.bearOk', context), true);
+    assert.match(status.textContent, /Semáforo 15m EMA5/);
 });

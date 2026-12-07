@@ -119,6 +119,7 @@ test('saved strategy scripts parse and integration dispatches live execution', (
     new vm.Script(fs.readFileSync(require.resolve('../public/tw-strategy-ui.js'),'utf8'));
     assert.match(html,/restoreTWStrategy\(p\)/);
     assert.match(html,/\.\.\.readTWStrategy\(\)/);
+    assert.match(html,/importarJSONEstrategia/);
     assert.match(fs.readFileSync(require.resolve('../server.js'),'utf8'),/return evaluateTW\(velas, p\)/);
 });
 
@@ -141,5 +142,29 @@ test('loss sizing shrinks margin after N consecutive losses and restores it afte
         assert.deepEqual(sized({}).trades.map(t => t.margin), [100,100,100,100,100]);
         assert.equal(normalizarParams({ strategyType:'tw_mtf', useLossSizing:true }).useLossSizing, true);
         assert.equal(normalizarParams({ strategyType:'tw_mtf', lossSizingFactor:7 }).lossSizingFactor, 1);
+    } finally { TW.calculate = real; }
+});
+
+test('HTF trend filter blocks counter-trend entries causally and supports long_only mode', () => {
+    const real = TW.calculate;
+    // Build 120 1m bars = 8 complete 15m bars (downtrend from 200 down to 100), then emit bull & bear signals at bar 105 (105*M).
+    const rows = Array.from({ length: 120 }, (_, i) => {
+        const px = 200 - i * 0.8;
+        return b(i, px, px + 0.5, px - 0.5, px);
+    });
+    const bullSig = { time: 105 * M, side: 'bull', category: 'rejection', text: 'test bull', stopReference: 110, early: false };
+    const bearSig = { time: 105 * M, side: 'bear', category: 'rejection', text: 'test bear', stopReference: 122, early: false };
+    try {
+        TW.calculate = () => ({ signals: [bullSig] });
+        const blocked = run(rows, { twUseTrendFilter: true, twTrendMode: 'both', twTrendTf: '15m', twTrendLen: 5, twRiskMode: 'manual', twTakeProfitPerc: 2, twStopLossPerc: 2 });
+        assert.equal(blocked.trades.length, 0);
+        assert.equal(blocked.tw.rejected.trend, 1);
+        assert.ok(warmupMs({ ...params({ twUseTrendFilter: true, twTrendTf: '4h', twTrendLen: 50 }) }) > warmupMs(params({})));
+
+        TW.calculate = () => ({ signals: [bearSig] });
+        const allowedBear = run(rows, { twUseTrendFilter: true, twTrendMode: 'long_only', twTrendTf: '15m', twTrendLen: 5, twRiskMode: 'manual', twTakeProfitPerc: 2, twStopLossPerc: 2 });
+        assert.equal(allowedBear.trades.length, 1);
+        assert.equal(allowedBear.trades[0].type, 'Short');
+        assert.equal(allowedBear.tw.rejected.trend, 0);
     } finally { TW.calculate = real; }
 });

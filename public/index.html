@@ -2667,6 +2667,7 @@
                 configEMAang:   { ...configEMAang },
                 twVisible: twState.visible,
                 configTW: { ...twState.config },
+                configTWTrend: { ...twState.trend },
                 vwapReset:      vwapPeriod,
                 deltaSumPeriod: parseInt(document.getElementById('input-deltasum').value),
                 dibujos:        registroDibujos
@@ -3004,9 +3005,11 @@
             if (!ind) return '';
             const f = (v, d = 2) => (v == null || isNaN(v)) ? '—' : Number(v).toFixed(d);
             const L = [];
+            if (ind.twTrendEma != null)  L.push(`Semáforo ${ind.twTrendTf || ''} EMA${ind.twTrendLen || ''}: $${f(ind.twTrendEma, 0)}${ind.twTrendSlope != null ? ` (pend ${f(ind.twTrendSlope)})` : ''} · Compras ${ind.twTrendBullOk ? 'ON' : 'BLOQ'} / Ventas ${ind.twTrendBearOk ? 'ON' : 'BLOQ'}`);
             if (ind.rsi15 != null)       L.push(`RSI ${ind.rsiTf || ''}: ${f(ind.rsi15, 1)}`);
             if (ind.macd5 != null)       L.push(`MACD ${ind.macdTf || ''}: ${f(ind.macd5, 1)}`);
-            if (ind.adx != null)         L.push(`ADX: ${f(ind.adx, 1)}`);
+            if (ind.adxMode === 'dmi' && ind.diPlus != null) L.push(`DI+ ${ind.adxTf || ''}: ${f(ind.diPlus, 1)} / DI-: ${f(ind.diMinus, 1)}`);
+            else if (ind.adx != null)    L.push(`ADX: ${f(ind.adx, 1)}`);
             if (ind.vwap != null)        L.push(`VWAP ${ind.vwapTf || ''}: ${f(ind.vwap, 0)}`);
             if (ind.emaAngSlope != null) L.push(`EMA∠ ${ind.emaAngTf || ''}: ${f(ind.emaAngSlope)}`);
             if (ind.oiSlope != null)     L.push(`OI Δ: ${f(ind.oiSlope)}%`);
@@ -3117,6 +3120,7 @@
                 }, 60000);
             }
             twState.config = TWPivots.normalize(cfgGet('configTW', cfg && cfg.configTW || {}));
+            if (typeof twNormalizeTrend === 'function') twState.trend = twNormalizeTrend(cfgGet('configTWTrend', cfg && cfg.configTWTrend || {}));
             twState.visible = !!(cfg && cfg.twVisible);
 
             if (cfg) {

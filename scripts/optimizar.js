@@ -57,7 +57,12 @@ Optimizador de estrategias — búsqueda bayesiana + validación walk-forward
   --min-trades-mes N  Trades por cada 30 días por debajo de los cuales
                       se penaliza (escala al largo de cada ventana) (default 20)
   --dd-objetivo N   Drawdown % a partir del cual se penaliza (default 20)
-  --palanca N       Palanca fija (no se optimiza)         (default 5)
+  --palanca N       Palanca fija (<=1 = sin palanca 1x)   (default 5)
+  --direccion D     libre | long | short | ambas          (default libre)
+  --comision N      Comisión % por lado                   (default 0.04)
+  --slippage N      Slippage % por lado                   (default 0.02)
+  --funding N       Funding % cada 8h (0 para Spot)       (default 0.01)
+  --calentamiento N Días previos de warmup por ventana    (default 10; 35 en swing/tw)
   --sizing S        porc_capital_actual | porc_capital_inicial | monto_fijo
                     (default porc_capital_actual). Con porc_capital_inicial y
                     un % chico, las entradas múltiples pueden acumular posiciones
@@ -92,6 +97,28 @@ const n2 = v => (Number.isFinite(v) ? v.toFixed(2) : '—');
 // (alineamiento de EMAs, pullback, RSI y MACD). Describir la config buscada haría que un
 // estudio con --bloques salidas reportara "sin filtros" una estrategia que corre con cuatro.
 function describir(cfg) {
+    if (cfg.strategyType === 'tw_mtf') {
+        const c = cfg.twConfig || {};
+        const partes = [
+            `TW(${cfg.twMode}) ${c.pivotTimeframe}/${c.patternTimeframe} piv=${c.pivotLeft}`,
+            cfg.twRiskMode === 'manual'
+                ? `TP ${cfg.twTakeProfitPerc?.toFixed(2)}% / SL ${cfg.twStopLossPerc?.toFixed(2)}%`
+                : `RR ${cfg.twRewardRisk?.toFixed(2)}R · buf ${cfg.twStopBufferPerc?.toFixed(2)}% · stop [${cfg.twMinStopPerc?.toFixed(2)}–${cfg.twMaxStopPerc?.toFixed(2)}%]`,
+        ];
+        if (cfg.twMaxHoldMinutes > 0) partes.push(`máx ${cfg.twMaxHoldMinutes}m`);
+        if (cfg.useStagedProtection) {
+            const lvs = (cfg.stagedLevels || []).filter(l => l.on).map(l => `${l.trig}→${l.stop}`).join('/');
+            if (lvs) partes.push(`prot ${lvs}`);
+        }
+        if (cfg.useLossSizing) partes.push(`lossSize ${cfg.lossSizingN}→×${cfg.lossSizingFactor}`);
+        const lados = [cfg.enableLongs && 'L', cfg.enableShorts && 'S'].filter(Boolean).join('+');
+        if (lados) partes.push(lados);
+        const filtros = [];
+        if (cfg.twUseTrendFilter) filtros.push(`tendencia ${cfg.twTrendMode} EMA${cfg.twTrendLen} ${cfg.twTrendTf}${cfg.twTrendUseSlope ? ` pend≥${cfg.twTrendMinSlope?.toFixed(2)}` : ''}`);
+        if (c.useBullEngulfing) filtros.push(`engulf≥${c.minEngulfBodyPerc}%`);
+        if (c.useHammer) filtros.push(`pinbar≥${c.wickBodyRatio}x`);
+        return `${partes.join(' · ')}\n      filtros: ${filtros.length ? filtros.join(' · ') : '(ninguno)'}`;
+    }
     const partes = [];
     partes.push(`TP ${cfg.tpPerc?.toFixed(2)}%`);
     partes.push(cfg.stopType === 'Porcentaje'
@@ -126,18 +153,29 @@ function describir(cfg) {
     const args = parsearArgs(process.argv.slice(2));
     if (args.ayuda || args.help) { console.log(AYUDA); process.exit(0); }
 
+    const numArg = (v, def) => { const n = parseFloat(v); return Number.isFinite(n) ? n : def; };
+    const bloquesArg = args.bloques || 'sin-aux';
+    const bloques = PRESETS_BLOQUES[bloquesArg] ?? bloquesArg.split(',').map(s => s.trim());
+    const esSwingOTw = bloques.includes('swing') || bloques.includes('tw');
+    const direccion = ['libre', 'long', 'short', 'ambas'].includes(args.direccion) ? args.direccion : 'libre';
+
     const cfg = {
         dias:     parseInt(args.dias) || 150,
         trials:   parseInt(args.trials) || 300,
         diasIS:   parseInt(args['dias-is']) || 45,
         diasOOS:  parseInt(args['dias-oos']) || 15,
         modo:     args.modo === 'anclado' ? 'anclado' : 'rolling',
-        bloques:  args.bloques || 'sin-aux',
+        bloques:  bloquesArg,
+        direccion,
         objetivo: args.objetivo || 'sharpe_dd',
         topN:     parseInt(args['top-n']) || 12,
         minTradesPorMes: parseInt(args['min-trades-mes']) || 20,
         ddObjetivo: parseFloat(args['dd-objetivo']) || 20,
-        palanca:  parseFloat(args.palanca) || 5,
+        palanca:  numArg(args.palanca, 5),
+        comision: numArg(args.comision, 0.04),
+        slippage: numArg(args.slippage, 0.02),
+        funding:  numArg(args.funding, 0.01),
+        calentamiento: parseInt(args.calentamiento) || (esSwingOTw ? 35 : DIAS_CALENTAMIENTO),
         sizing:   ['porc_capital_actual','porc_capital_inicial','monto_fijo'].includes(args.sizing) ? args.sizing : 'porc_capital_actual',
         posicion: parseFloat(args.posicion) || 100,
         capital:  parseFloat(args.capital) || 1000,
@@ -157,10 +195,20 @@ function describir(cfg) {
         console.error(`Objetivo desconocido: ${cfg.objetivo}. Disponibles: ${Object.keys(OBJETIVOS).join(', ')}`);
         process.exit(1);
     }
-    const bloques = PRESETS_BLOQUES[cfg.bloques] ?? cfg.bloques.split(',').map(s => s.trim());
-    const espacio = construirEspacio(bloques);
+    const espacio = construirEspacio(bloques, { direccion: cfg.direccion });
 
-    const fijos = { ...fijosPorDefecto(), palancaValor: cfg.palanca, posicionTipo: cfg.sizing, posicionValor: cfg.posicion, initialCapital: cfg.capital };
+    const fijos = {
+        ...fijosPorDefecto(),
+        palancaActivo: cfg.palanca > 1,
+        palancaValor:  cfg.palanca > 1 ? cfg.palanca : 1,
+        commission:    cfg.comision,
+        slippagePerc:  cfg.slippage,
+        fundingPerc:   cfg.funding,
+        posicionTipo:  cfg.sizing,
+        posicionValor: cfg.posicion,
+        initialCapital: cfg.capital,
+        ...(cfg.direccion !== 'libre' ? { direccionFija: cfg.direccion } : {}),
+    };
     const cfgObjetivo = { objetivo: cfg.objetivo, minTradesPorMes: cfg.minTradesPorMes, ddObjetivo: cfg.ddObjetivo, lambdaDD: 2 };
 
     const pool = new Pool({
@@ -174,7 +222,7 @@ function describir(cfg) {
     console.log(`  Walk-forward ${cfg.diasIS}d optimizar → ${cfg.diasOOS}d validar, modo ${cfg.modo}`);
     console.log(`  Presupuesto  ${cfg.trials} trials por ventana`);
     console.log(`  Objetivo     ${cfg.objetivo} (mín ${cfg.minTradesPorMes} trades/mes, DD objetivo ${cfg.ddObjetivo}%)`);
-    console.log(`  Fijo         palanca ${cfg.palanca}x · ${cfg.posicion}% (${cfg.sizing}) · capital ${cfg.capital}`);
+    console.log(`  Fijo         palanca ${cfg.palanca > 1 ? cfg.palanca + 'x' : '1x (sin palanca)'} · dir ${cfg.direccion} · ${cfg.posicion}% (${cfg.sizing}) · capital $${cfg.capital} · com ${cfg.comision}% · slip ${cfg.slippage}% · fund ${cfg.funding}%`);
     if (cfg.sizing === 'porc_capital_actual' && cfg.posicion >= 100) {
         console.log('               ojo: con 100% del capital actual nunca queda margen libre para una');
         console.log('               segunda entrada, así que allowMultipleEntries no puede hacer nada.');
@@ -183,10 +231,10 @@ function describir(cfg) {
 
     console.log('\nCargando histórico…');
     const t0 = Date.now();
-    const historico = await cargarHistorico(pool, { exchange: cfg.exchange, dias: cfg.dias, hasta: cfg.hasta });
+    const historico = await cargarHistorico(pool, { exchange: cfg.exchange, dias: cfg.dias, hasta: cfg.hasta, diasCalentamiento: cfg.calentamiento });
     await pool.end();
     console.log(`  ${historico.bars1m.length} velas 1m, ${historico.ballenas.length} ballenas, ${historico.oi.length} muestras de OI  (${((Date.now() - t0) / 1000).toFixed(1)}s)`);
-    console.log(`  Cada ventana usa ${DIAS_CALENTAMIENTO} días previos solo para calentar indicadores.`);
+    console.log(`  Cada ventana usa ${cfg.calentamiento} días previos solo para calentar indicadores.`);
 
     const avisos = avisosDeCobertura(historico, bloques);
     if (avisos.length) {

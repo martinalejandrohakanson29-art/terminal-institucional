@@ -245,3 +245,27 @@ test('live loss sizing reduces qty after N losses and never drops below the exch
     // reducción debajo del mínimo nocional: usa el menor tamaño válido
     assert.equal(await go(2, { lossSizingFactor:.05 }, { minNotionalUsdt:800 }), 7.767);
 });
+
+test('evaluateTW enforces HTF trend filter causally and respects long_only mode', () => {
+    const m15 = 15 * M;
+    // 6 closed 15m bars trending down (200 -> 150) + 1m bars ending at 6*m15 (90*M), close=100 < EMA5
+    const bars15m = Array.from({ length: 6 }, (_, i) => [i * m15, 200 - i * 10, 201 - i * 10, 199 - i * 10, 200 - i * 10, 1, (i + 1) * m15 - 1]);
+    const bars1m = Array.from({ length: 90 }, (_, i) => b(i, 100, 101, 99, 100));
+    bars1m[88] = b(88, 101, 102, 98, 99);
+    bars1m[89] = b(89, 98, 104, 97, 103); // bull engulfing at 90*M, close=103 < 15m EMA5 (~165)
+    const now = 90 * M;
+    const pOff = params({ twUseTrendFilter: false });
+    const pOn = params({ twUseTrendFilter: true, twTrendMode: 'long_only', twTrendTf: '15m', twTrendLen: 5 });
+    assert.equal(evaluateTW({ bars1m, bars15m }, pOff, now).signal, 'long');
+    const filtered = evaluateTW({ bars1m, bars15m }, pOn, now);
+    assert.equal(filtered.signal, null);
+    assert.match(filtered.reason, /tendencia HTF/);
+    assert.ok(Number.isFinite(filtered.indicadores.twTrendEma));
+    assert.equal(filtered.indicadores.twTrendBullOk, false);
+    assert.equal(filtered.indicadores.twTrendBearOk, true);
+    // Even without a new signal at this minute, live indicadores still report semaphore state
+    const quiet = evaluateTW({ bars1m: [...bars1m, b(90, 103, 103.5, 102.5, 103)], bars15m }, pOn, 91 * M);
+    assert.equal(quiet.signal, null);
+    assert.ok(Number.isFinite(quiet.indicadores.twTrendEma));
+    assert.equal(quiet.indicadores.twTrendBullOk, false);
+});

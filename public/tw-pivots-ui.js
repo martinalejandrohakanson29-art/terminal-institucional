@@ -1,5 +1,61 @@
 /* Integration with the terminal's chart, exchange selector and saved layout. */
-const twState = { visible: false, config: TWPivots.normalize(), result: null, generation: 0, timer: null, controller: null, rows: {}, lastFetch: 0 };
+function twNormalizeTrend(input = {}) {
+    if (!input || typeof input !== 'object') input = {};
+    const len = Number(input.trendLen);
+    const slp = Number(input.trendMinSlope);
+    return {
+        useTrendFilter: input.useTrendFilter === true,
+        trendMode: ['long_only', 'both', 'short_only'].includes(input.trendMode) ? input.trendMode : 'long_only',
+        trendTf: TWPivots.TF[input.trendTf] ? input.trendTf : '4h',
+        trendLen: Number.isFinite(len) ? Math.max(5, Math.min(500, Math.round(len))) : 200,
+        trendUseSlope: input.trendUseSlope === true,
+        trendMinSlope: Number.isFinite(slp) ? Math.max(-5, Math.min(5, slp)) : 0,
+    };
+}
+function twCalcTrendLookup(rows, tfMs, len, now, slopeBars = 3) {
+    const bars = [];
+    for (const r of rows || []) {
+        const ts = +r[0], o = +r[1], h = +r[2], l = +r[3], c = +r[4];
+        if (![ts, o, h, l, c].every(Number.isFinite) || l <= 0 || ts + tfMs > now) continue;
+        bars.push({ ts, h, l, c });
+    }
+    bars.sort((a, b) => a.ts - b.ts);
+    const n = bars.length;
+    const ema = new Array(n).fill(null), atr = new Array(n).fill(null);
+    if (n >= len) {
+        let s = 0; for (let i = 0; i < len; i++) s += bars[i].c;
+        let e = s / len; ema[len - 1] = e;
+        const k = 2 / (len + 1);
+        for (let i = len; i < n; i++) { e = bars[i].c * k + e * (1 - k); ema[i] = e; }
+    }
+    if (n > 14) {
+        const tr = new Array(n).fill(0);
+        for (let i = 1; i < n; i++) tr[i] = Math.max(bars[i].h - bars[i].l, Math.abs(bars[i].h - bars[i - 1].c), Math.abs(bars[i].l - bars[i - 1].c));
+        let a = 0; for (let i = 1; i <= 14; i++) a += tr[i];
+        a /= 14; atr[14] = a;
+        for (let i = 15; i < n; i++) { a = (a * 13 + tr[i]) / 14; atr[i] = a; }
+    }
+    const closeTimes = bars.map(b => b.ts + tfMs);
+    return {
+        at(closeTs) {
+            let lo = 0, hi = closeTimes.length - 1, idx = -1;
+            while (lo <= hi) { const mid = (lo + hi) >> 1; if (closeTimes[mid] <= closeTs) { idx = mid; lo = mid + 1; } else hi = mid - 1; }
+            if (idx < 0 || ema[idx] == null) return null;
+            const slope = idx >= slopeBars && ema[idx - slopeBars] != null && atr[idx] > 0
+                ? (ema[idx] - ema[idx - slopeBars]) / atr[idx] : null;
+            return { ema: ema[idx], slope, close: bars[idx].c };
+        }
+    };
+}
+function twPassesTrend(sideBull, refPrice, state, t) {
+    if (!t.useTrendFilter) return true;
+    if (t.trendMode === 'long_only' && !sideBull) return true;
+    if (t.trendMode === 'short_only' && sideBull) return true;
+    if (!state || !Number.isFinite(state.ema) || !Number.isFinite(refPrice)) return false;
+    if (sideBull) return refPrice > state.ema && (!t.trendUseSlope || (Number.isFinite(state.slope) && state.slope >= t.trendMinSlope));
+    return refPrice < state.ema && (!t.trendUseSlope || (Number.isFinite(state.slope) && state.slope <= -t.trendMinSlope));
+}
+const twState = { visible: false, config: TWPivots.normalize(), trend: twNormalizeTrend(), result: null, trendLatest: null, generation: 0, timer: null, controller: null, rows: {}, lastFetch: 0 };
 klinecharts.registerOverlay({
     name: 'twZone', totalStep: 1, lock: true,
     needDefaultPointFigure: false, needDefaultXAxisFigure: false, needDefaultYAxisFigure: false,
@@ -67,12 +123,16 @@ async function twRefresh(generation) {
     twState.controller = controller;
     const timeout = setTimeout(() => controller.abort(), 30000);
     try {
-        const c = twState.config, now = Date.now();
-        const frames = [...new Set([c.pivotTimeframe, c.patternTimeframe])];
+        const c = twState.config, t = twState.trend || twNormalizeTrend(), now = Date.now();
+        const frames = [...new Set([c.pivotTimeframe, c.patternTimeframe, ...(t.useTrendFilter ? [t.trendTf] : [])])];
         const results = await Promise.all(frames.map(async tf => {
             const full = !twState.rows[tf] || now - twState.lastFetch > TWPivots.TF[tf] * 5;
+            const limit = full ? 10000 : 10;
             // urlVelasHistoricas (index.html) resuelve la fuente: exchange en la terminal BTC, activo en /acciones.
-            const response = await fetch(urlVelasHistoricas(tf, full ? 10000 : 10), { signal: controller.signal });
+            const url = typeof urlVelasHistoricas === 'function'
+                ? urlVelasHistoricas(tf, limit)
+                : `/api/klines?interval=${tf}&limit=${limit}&exchange=${encodeURIComponent(selectExchange.value)}`;
+            const response = await fetch(url, { signal: controller.signal });
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const rows = await response.json();
             if (!Array.isArray(rows) || !rows.length) throw new Error('Sin velas disponibles');
@@ -83,10 +143,40 @@ async function twRefresh(generation) {
         if (generation !== twState.generation) return;
         for (const [tf, rows] of results) twState.rows[tf] = rows;
         twState.lastFetch = now;
-        twState.result = TWPivots.calculate(twState.rows[c.pivotTimeframe], twState.rows[c.patternTimeframe], c, now);
+        const calcRes = TWPivots.calculate(twState.rows[c.pivotTimeframe], twState.rows[c.patternTimeframe], c, now);
+        twState.trendLatest = null;
+        if (t.useTrendFilter) {
+            const tMs = TWPivots.TF[t.trendTf];
+            const lookup = twCalcTrendLookup(twState.rows[t.trendTf], tMs, t.trendLen, now, 3);
+            const pMs = TWPivots.TF[c.patternTimeframe];
+            const pRows = (twState.rows[c.patternTimeframe] || []).filter(r => +r[0] + pMs <= now);
+            const pCloseMap = new Map(pRows.map(r => [+r[0] + pMs, +r[4]]));
+            const hMs = TWPivots.TF[c.pivotTimeframe];
+            const hCloseMap = new Map((twState.rows[c.pivotTimeframe] || []).filter(r => +r[0] + hMs <= now).map(r => [+r[0] + hMs, +r[4]]));
+            calcRes.signals = calcRes.signals.filter(s => {
+                if (s.early) return true;
+                const refPrice = pCloseMap.get(s.time) ?? hCloseMap.get(s.time) ?? s.price;
+                return twPassesTrend(s.side === 'bull', refPrice, lookup.at(s.time), t);
+            });
+            const latestState = lookup.at(now);
+            const lastPrice = pRows.length ? +pRows[pRows.length - 1][4] : (latestState ? latestState.close : null);
+            if (latestState && Number.isFinite(lastPrice)) {
+                twState.trendLatest = {
+                    ...latestState,
+                    bullOk: twPassesTrend(true, lastPrice, latestState, t),
+                    bearOk: twPassesTrend(false, lastPrice, latestState, t),
+                };
+            }
+        }
+        twState.result = calcRes;
         twDraw();
         const r = twState.result;
-        twStatus(r.pivotBars < c.pivotLeft + c.pivotRight + 1 || r.patternBars < 2 ? 'TW: historial insuficiente; esperando velas' : `TW ${c.pivotTimeframe}/${c.patternTimeframe} · ${r.zones.length} zonas · ${r.signals.length} señales`);
+        const trendTxt = t.useTrendFilter
+            ? (twState.trendLatest
+                ? ` · Semáforo ${t.trendTf} EMA${t.trendLen}: L ${twState.trendLatest.bullOk ? 'ON' : 'OFF'}/S ${twState.trendLatest.bearOk ? 'ON' : 'OFF'}`
+                : ` · Semáforo ${t.trendTf} EMA${t.trendLen}: sin warmup`)
+            : '';
+        twStatus(r.pivotBars < c.pivotLeft + c.pivotRight + 1 || r.patternBars < 2 ? 'TW: historial insuficiente; esperando velas' : `TW ${c.pivotTimeframe}/${c.patternTimeframe} · ${r.zones.length} zonas · ${r.signals.length} señales${trendTxt}`);
     } catch (error) {
         if (generation === twState.generation) {
             // Do not leave stale signals on screen after a failed refresh.
@@ -117,11 +207,12 @@ function twOpenConfig() {
         dialog.style.cssText = 'margin:auto;padding:22px;border:1px solid #d1d4dc;border-radius:10px;width:620px;max-width:90vw;max-height:85vh;overflow:auto';
         document.body.append(dialog);
     }
+    const t = twState.trend || twNormalizeTrend();
     dialog.innerHTML = `<form id="tw-form"><h3>TW MTF · Pivots y Price Action</h3><p style="font-size:12px;margin:10px 0">Velas cerradas. Los pivots aparecen después de las velas de confirmación. DT/DP se confirman con cierre de la temporalidad pivot. Amarillo = candidato.<br>Desactivar zonas exige desactivar también «Exigir cercanía a zona» para recibir patrones.</p><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">${Object.entries(TWPivots.fields).map(([key, f]) => {
         const v = twState.config[key];
         const input = typeof f[1] === 'boolean' ? `<input name="${key}" type="checkbox" ${v ? 'checked' : ''}>` : typeof f[1] === 'string' ? `<select name="${key}">${Object.keys(TWPivots.TF).map(tf => `<option ${tf === v ? 'selected' : ''}>${tf}</option>`).join('')}</select>` : `<input name="${key}" type="number" required min="${f[2]}" max="${f[3]}" step="${f[4]}" value="${v}" style="width:80px">`;
         return `<label style="font-size:12px;display:flex;justify-content:space-between;align-items:center;gap:8px">${f[0]} ${input}</label>`;
-    }).join('')}</div><p id="tw-save-status" style="font-size:12px;color:#b91c1c"></p><div style="display:flex;justify-content:flex-end;gap:10px;margin-top:18px"><button type="button" id="tw-cancel">Cerrar</button><button type="submit">Aplicar y guardar</button></div></form>`;
+    }).join('')}</div><hr style="margin:14px 0;border:none;border-top:1px solid #e2e8f0"><h4 style="font-size:13px;margin:0 0 8px">Semáforo de tendencia HTF (filtro en vivo)</h4><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><label style="font-size:12px;display:flex;justify-content:space-between;align-items:center;gap:8px">Activar filtro HTF <input name="__useTrendFilter" type="checkbox" ${t.useTrendFilter ? 'checked' : ''}></label><label style="font-size:12px;display:flex;justify-content:space-between;align-items:center;gap:8px">Aplicar a <select name="__trendMode"><option value="long_only" ${t.trendMode === 'long_only' ? 'selected' : ''}>Solo filtrar compras (Longs)</option><option value="both" ${t.trendMode === 'both' ? 'selected' : ''}>Compras y ventas</option><option value="short_only" ${t.trendMode === 'short_only' ? 'selected' : ''}>Solo filtrar ventas (Shorts)</option></select></label><label style="font-size:12px;display:flex;justify-content:space-between;align-items:center;gap:8px">Temporalidad EMA <select name="__trendTf">${['15m','1h','4h','1d'].map(tf => `<option ${tf === t.trendTf ? 'selected' : ''}>${tf}</option>`).join('')}</select></label><label style="font-size:12px;display:flex;justify-content:space-between;align-items:center;gap:8px">Período EMA <input name="__trendLen" type="number" min="5" max="500" step="1" value="${t.trendLen}" style="width:80px"></label><label style="font-size:12px;display:flex;justify-content:space-between;align-items:center;gap:8px">Exigir pendiente EMA <input name="__trendUseSlope" type="checkbox" ${t.trendUseSlope ? 'checked' : ''}></label><label style="font-size:12px;display:flex;justify-content:space-between;align-items:center;gap:8px">Pendiente mín. (ATR) <input name="__trendMinSlope" type="number" min="-5" max="5" step="0.05" value="${t.trendMinSlope}" style="width:80px"></label></div><p id="tw-save-status" style="font-size:12px;color:#b91c1c"></p><div style="display:flex;justify-content:flex-end;gap:10px;margin-top:18px"><button type="button" id="tw-cancel">Cerrar</button><button type="submit">Aplicar y guardar</button></div></form>`;
     dialog.querySelector('#tw-cancel').onclick = () => dialog.close();
     dialog.querySelector('form').onsubmit = async event => {
         event.preventDefault();
@@ -131,9 +222,20 @@ function twOpenConfig() {
             values[key] = typeof f[1] === 'boolean' ? el.checked : el.value;
         }
         twState.config = TWPivots.normalize(values);
+        twState.trend = twNormalizeTrend({
+            useTrendFilter: event.target.elements.namedItem('__useTrendFilter').checked,
+            trendMode: event.target.elements.namedItem('__trendMode').value,
+            trendTf: event.target.elements.namedItem('__trendTf').value,
+            trendLen: event.target.elements.namedItem('__trendLen').value,
+            trendUseSlope: event.target.elements.namedItem('__trendUseSlope').checked,
+            trendMinSlope: event.target.elements.namedItem('__trendMinSlope').value,
+        });
         twStart();
-        try { await guardarConfigServidor('configTW', twState.config); dialog.close(); }
-        catch (_) { dialog.querySelector('#tw-save-status').textContent = 'Aplicado, pero no se pudo guardar en el servidor. Intentá nuevamente.'; }
+        try {
+            await guardarConfigServidor('configTW', twState.config);
+            await guardarConfigServidor('configTWTrend', twState.trend);
+            dialog.close();
+        } catch (_) { dialog.querySelector('#tw-save-status').textContent = 'Aplicado, pero no se pudo guardar en el servidor. Intentá nuevamente.'; }
     };
     dialog.showModal();
 }

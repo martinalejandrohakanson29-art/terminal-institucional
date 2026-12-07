@@ -43,7 +43,13 @@ function readTWStrategy() {
             trig: number(`p-tw-staged-${k}-trig`, k === 1 ? 1 : k === 2 ? 1.5 : 2),
             stop: number(`p-tw-staged-${k}-stop`, k === 1 ? .5 : k === 2 ? 1 : 1.5) })),
         useLossSizing: document.getElementById('p-tw-loss-sizing').checked,
-        lossSizingN: number('p-tw-loss-n', 2), lossSizingFactor: number('p-tw-loss-factor', .5) };
+        lossSizingN: number('p-tw-loss-n', 2), lossSizingFactor: number('p-tw-loss-factor', .5),
+        twUseTrendFilter: document.getElementById('p-tw-trend').checked,
+        twTrendMode: document.getElementById('p-tw-trend-mode').value,
+        twTrendTf: document.getElementById('p-tw-trend-tf').value,
+        twTrendLen: number('p-tw-trend-len', 200),
+        twTrendUseSlope: document.getElementById('p-tw-trend-use-slope').checked,
+        twTrendMinSlope: number('p-tw-trend-slope', 0) };
 }
 function restoreTWStrategy(p) {
     document.getElementById('p-strategy-type').value = p.strategyType === 'tw_mtf' ? 'tw_mtf' : 'classic';
@@ -68,7 +74,13 @@ function restoreTWStrategy(p) {
     document.getElementById('p-tw-loss-sizing').checked = p.useLossSizing === true;
     document.getElementById('p-tw-loss-n').value = p.lossSizingN ?? 2;
     document.getElementById('p-tw-loss-factor').value = p.lossSizingFactor ?? .5;
-    updateTWRiskMode(); toggleTWStaged(); toggleTWLossSizing();
+    document.getElementById('p-tw-trend').checked = p.twUseTrendFilter === true;
+    document.getElementById('p-tw-trend-mode').value = ['both','long_only','short_only'].includes(p.twTrendMode) ? p.twTrendMode : 'both';
+    document.getElementById('p-tw-trend-tf').value = ['15m','1h','4h','1d'].includes(p.twTrendTf) ? p.twTrendTf : '4h';
+    document.getElementById('p-tw-trend-len').value = p.twTrendLen ?? 200;
+    document.getElementById('p-tw-trend-use-slope').checked = p.twTrendUseSlope === true;
+    document.getElementById('p-tw-trend-slope').value = p.twTrendMinSlope ?? 0;
+    updateTWRiskMode(); toggleTWStaged(); toggleTWLossSizing(); toggleTWTrend();
     updateTWStrategyMode();
 }
 function renderTWSummary(tw) {
@@ -79,5 +91,5 @@ function renderTWSummary(tw) {
         <table class="trades-table"><thead><tr><th>Modalidad / dirección</th><th>Trades</th><th>Aciertos</th><th>Neto</th><th>PF</th></tr></thead><tbody>${Object.entries(tw.breakdown).map(([key,s]) => row(names[key],s)).join('')}</tbody></table>
         ${tw.validationPct > 0 ? `<h4 style="margin-top:12px">Comparación temporal · corte ${fTs(tw.splitTs)} ARG</h4><table class="trades-table"><tbody>${row(`Primer ${100-tw.validationPct}%`,tw.samples.development)}${row(`Último ${tw.validationPct}% · validación`,tw.samples.validation)}</tbody></table><p style="font-size:11px;color:#64748b">Mismos parámetros, capital continuo y operaciones asignadas por fecha de entrada. No son dos simulaciones independientes. Reservá el tramo final sin ajustar parámetros sobre sus resultados.</p>` : ''}
         <p style="font-size:11px;color:#64748b">${escHtml(tw.assumptions)}</p>
-        <p style="font-size:11px;color:#64748b">${tw.pivotBars} velas pivot completas · ${tw.patternBars} velas patrón · ${tw.evaluatedMinutes} minutos evaluados · ${tw.signalCount} señales elegibles.<br>Descartes: riesgo ${tw.rejected.risk}, conflicto ${tw.rejected.conflict}, capital ${tw.rejected.capital}, posición ocupada ${tw.rejected.occupied}, señal vencida ${tw.rejected.stale}.</p></div>`;
+        <p style="font-size:11px;color:#64748b">${tw.pivotBars} velas pivot completas · ${tw.patternBars} velas patrón · ${tw.evaluatedMinutes} minutos evaluados · ${tw.signalCount} señales elegibles.<br>Descartes: riesgo ${tw.rejected.risk}, tendencia ${tw.rejected.trend ?? 0}, conflicto ${tw.rejected.conflict}, capital ${tw.rejected.capital}, posición ocupada ${tw.rejected.occupied}, señal vencida ${tw.rejected.stale}.</p></div>`;
 }
