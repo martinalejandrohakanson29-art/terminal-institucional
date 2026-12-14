@@ -593,7 +593,8 @@
         // Misma terminal, pero graficando un índice/acción que BingX lista como perpetuo USDT
         // (velas desde /api/klines?activo=..., en vivo por el WS de BingX). Todo lo que es
         // exclusivo de BTC (ballenas, OI, L/S, delta, niveles, snapshot, estrategias en vivo,
-        // AutoBot, WhatsApp) queda apagado. Con MODO_ACCIONES=false la terminal BTC no cambia.
+        // AutoBot) queda apagado. Las notificaciones usan las estrategias de /acciones/backtest.
+        // Con MODO_ACCIONES=false la terminal BTC no cambia.
         const MODO_ACCIONES = location.pathname.replace(/\/+$/, '') === '/acciones';
         const IND_SOLO_BTC = new Set(['DELTA', 'DELTASUM', 'DELTA_VOL', 'OI', 'LSR', 'NIVELES']);
         let activosLista = [];          // [{ id, nombre, simbolo, filas, primera, ultima }]
@@ -605,7 +606,7 @@
 
         function prepararModoAcciones() {
             const ocultar = id => { const el = document.getElementById(id); if (el) el.style.display = 'none'; };
-            ['grupo-exchange', 'grupo-ballenas', 'grupo-estrategia', 'grupo-wspp', 'whale-delta-display',
+            ['grupo-exchange', 'grupo-ballenas', 'grupo-estrategia', 'whale-delta-display',
              'btn-panel', 'orderbook-container', 'btn-snapshot', 'btn-rango-volumen'].forEach(ocultar);
             document.getElementById('grupo-activo').style.display = 'flex';
             document.getElementById('titulo-seccion').textContent = 'Acciones';
@@ -3251,7 +3252,8 @@
             if (twState.visible) twStart();
 
             if (MODO_ACCIONES) {
-                // Sin estrategias en vivo / AutoBot / WhatsApp: son de BTC.
+                // Sin estrategias en vivo / AutoBot: son de BTC. Las notificaciones sí (las de /acciones).
+                await cargarEstadoWspp();
                 await cargarVelas15m();
                 iniciarSocket15m();
                 return;
@@ -3517,12 +3519,30 @@
             }
         }
 
-        // ---- Notificaciones WhatsApp ----
+        // ---- Notificaciones WhatsApp / Discord ----
+        // El mismo modal sirve para la terminal BTC (/api/wspp-config, estrategias de
+        // /estrategias) y para /acciones (/api/acciones/notif-config, estrategias de
+        // /acciones/backtest — propias, de otros usuarios o los valores del código).
         let wsppConfig = null;
+        let wsppEstrategiasAcciones = [];   // opciones del selector en /acciones: { clave, nombre, usuario_id, etiqueta }
+        const WSPP_API = MODO_ACCIONES
+            ? { config: '/api/acciones/notif-config', test: '/api/acciones/notif-test' }
+            : { config: '/api/wspp-config', test: '/api/wspp-test' };
+        const WSPP_CODIGO = '__codigo__:';
+        const escWspp = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+        const claveEstrategiaAcciones = (nombre, usuarioId) => nombre && nombre.startsWith(WSPP_CODIGO) ? nombre : `${usuarioId || ''}::${nombre || ''}`;
+
+        function wsppMsg(tipo, texto) {
+            const msgEl = document.getElementById('wspp-msg');
+            msgEl.style.cssText = tipo === 'ok'
+                ? 'display:block;background:#f0fdf4;border:1px solid #86efac;color:#16a34a;border-radius:5px;padding:8px 12px;font-size:12px;margin-bottom:12px;'
+                : 'display:block;background:#fef2f2;border:1px solid #fca5a5;color:#dc2626;border-radius:5px;padding:8px 12px;font-size:12px;margin-bottom:12px;';
+            msgEl.textContent = texto;
+        }
 
         async function cargarEstadoWspp() {
             try {
-                const r = await fetch('/api/wspp-config', { credentials: 'same-origin' });
+                const r = await fetch(WSPP_API.config, { credentials: 'same-origin' });
                 if (!r.ok) return;
                 wsppConfig = await r.json();
                 const activo = wsppConfig && wsppConfig.activo;
@@ -3531,30 +3551,70 @@
             } catch (_) {}
         }
 
-        async function abrirConfigWspp() {
-            const sel     = document.getElementById('wspp-strat-sel');
-            const msgEl   = document.getElementById('wspp-msg');
-            msgEl.style.display = 'none';
-
-            try {
+        async function cargarSelectorEstrategiasWspp(sel) {
+            if (!MODO_ACCIONES) {
                 const r = await fetch('/api/estrategias', { credentials: 'same-origin' });
                 const data = await r.json();
                 const lista = Array.isArray(data) ? data : (data.estrategias || []);
                 sel.innerHTML = '<option value="">— Elegir estrategia —</option>'
-                    + lista.map(e => `<option value="${e.nombre.replace(/"/g,'&quot;')}">${e.nombre}</option>`).join('');
-            } catch (_) {}
+                    + lista.map(e => `<option value="${escWspp(e.nombre)}">${escWspp(e.nombre)}</option>`).join('');
+                return;
+            }
+            const [rc, rg] = await Promise.all([
+                fetch('/api/acciones/estrategias', { credentials: 'same-origin' }),
+                fetch('/api/acciones/estrategias-guardadas', { credentials: 'same-origin' }),
+            ]);
+            const catalogo = rc.ok ? await rc.json() : { estrategias: [] };
+            const guardadas = rg.ok ? await rg.json() : [];
+            const corto = id => id === 'nq_ema' ? 'EMA' : id === 'nq_sweep' ? 'Sweep' : id;
+            wsppEstrategiasAcciones = [];
+            const opt = o => { wsppEstrategiasAcciones.push(o); return `<option value="${escWspp(o.clave)}">${escWspp(o.etiqueta)}</option>`; };
+            let html = '<option value="">— Elegir estrategia —</option>';
+            const propias = guardadas.filter(e => e.es_propia);
+            if (propias.length) html += '<optgroup label="Tuyas">' + propias.map(e => opt({
+                clave: claveEstrategiaAcciones(e.nombre, e.propietario_id), nombre: e.nombre, usuario_id: e.propietario_id,
+                etiqueta: `${e.nombre} · ${corto((e.params || {}).estrategia)}`,
+            })).join('') + '</optgroup>';
+            const ajenas = new Map();
+            guardadas.filter(e => !e.es_propia).forEach(e => { if (!ajenas.has(e.propietario)) ajenas.set(e.propietario, []); ajenas.get(e.propietario).push(e); });
+            for (const [user, lista] of ajenas) html += `<optgroup label="De ${escWspp(user)}">` + lista.map(e => opt({
+                clave: claveEstrategiaAcciones(e.nombre, e.propietario_id), nombre: e.nombre, usuario_id: e.propietario_id,
+                etiqueta: `${e.nombre} · ${corto((e.params || {}).estrategia)}`,
+            })).join('') + '</optgroup>';
+            html += '<optgroup label="Valores del código">' + (catalogo.estrategias || []).map(c => opt({
+                clave: WSPP_CODIGO + c.id, nombre: WSPP_CODIGO + c.id, usuario_id: null, etiqueta: c.nombre,
+            })).join('') + '</optgroup>';
+            sel.innerHTML = html;
+
+            const selActivo = document.getElementById('wspp-activo-sel');
+            selActivo.innerHTML = activosLista.map(a => `<option value="${escWspp(a.id)}">${escWspp(a.nombre)}</option>`).join('');
+            selActivo.value = activoActual || (activosLista[0] && activosLista[0].id) || '';
+        }
+
+        async function abrirConfigWspp() {
+            const sel     = document.getElementById('wspp-strat-sel');
+            document.getElementById('wspp-msg').style.display = 'none';
+            document.getElementById('wspp-activo-block').style.display = MODO_ACCIONES ? 'block' : 'none';
+            document.getElementById('wspp-exchange-block').style.display = MODO_ACCIONES ? 'none' : 'block';
+
+            try { await cargarSelectorEstrategiasWspp(sel); } catch (_) {}
 
             // Precargar config guardada
             await cargarEstadoWspp();
             const ultimoEl = document.getElementById('wspp-ultimo-envio');
             if (wsppConfig) {
-                if (wsppConfig.estrategia) sel.value = wsppConfig.estrategia;
+                if (MODO_ACCIONES) {
+                    if (wsppConfig.estrategia_nombre) sel.value = claveEstrategiaAcciones(wsppConfig.estrategia_nombre, wsppConfig.estrategia_usuario_id);
+                    if (wsppConfig.activo_id) document.getElementById('wspp-activo-sel').value = wsppConfig.activo_id;
+                } else {
+                    if (wsppConfig.estrategia) sel.value = wsppConfig.estrategia;
+                    document.getElementById('wspp-exchange-datos').value = wsppConfig.exchange_datos || 'binance';
+                }
                 document.getElementById('wspp-signal-type').value = wsppConfig.tipo_senal  || 'compra';
                 document.getElementById('wspp-canal-sel').value    = wsppConfig.canal       || 'whatsapp';
                 document.getElementById('wspp-telefono').value     = wsppConfig.telefono    || '';
                 document.getElementById('wspp-discord-webhook-url').value = wsppConfig.discord_webhook_url || '';
                 document.getElementById('wspp-webhook-url').value  = wsppConfig.webhook_url || '';
-                document.getElementById('wspp-exchange-datos').value = wsppConfig.exchange_datos || 'binance';
 
                 if (wsppConfig.ultima_senal_ts) {
                     const ts = new Date(parseInt(wsppConfig.ultima_senal_ts));
@@ -3582,7 +3642,7 @@
             const esDiscord = canal === 'discord';
             document.getElementById('wspp-whatsapp-fields').style.display = esDiscord ? 'none' : 'block';
             document.getElementById('wspp-discord-fields').style.display  = esDiscord ? 'block' : 'none';
-            document.getElementById('wspp-modal-titulo').textContent = esDiscord ? '💬 Notificaciones Discord' : '📱 Notificaciones WhatsApp';
+            document.getElementById('wspp-modal-titulo').textContent = (esDiscord ? '💬 Notificaciones Discord' : '📱 Notificaciones WhatsApp') + (MODO_ACCIONES ? ' — Acciones' : '');
             document.getElementById('wspp-integracion-titulo').textContent = esDiscord ? 'n8n + Discord' : 'n8n + EvolutionAPI';
             document.getElementById('wspp-integracion-desc').textContent = esDiscord
                 ? 'Cuando la estrategia genere la señal configurada, el terminal llamará a este webhook con los datos de la señal. n8n se encarga de enviar el mensaje al canal de Discord mediante la URL del webhook indicada arriba.'
@@ -3593,68 +3653,66 @@
             document.getElementById('modal-wspp-overlay').style.display = 'none';
         }
 
+        // Cuerpo del PUT según la sección (BTC o /acciones).
+        function cuerpoConfigWspp(base) {
+            if (!MODO_ACCIONES) return base;
+            const { estrategia, exchange_datos, ...resto } = base;
+            const op = wsppEstrategiasAcciones.find(o => o.clave === estrategia);
+            return {
+                ...resto,
+                activo_id: document.getElementById('wspp-activo-sel').value || activoActual,
+                estrategia_nombre: op ? op.nombre : (wsppConfig && wsppConfig.estrategia_nombre) || '',
+                estrategia_usuario_id: op ? op.usuario_id : (wsppConfig && wsppConfig.estrategia_usuario_id) || null,
+            };
+        }
+
         async function guardarConfigWspp() {
-            const estrategia   = document.getElementById('wspp-strat-sel').value;
+            const sel          = document.getElementById('wspp-strat-sel');
+            const estrategia   = sel.value;
             const tipo_senal   = document.getElementById('wspp-signal-type').value;
             const canal        = document.getElementById('wspp-canal-sel').value;
             const telefono     = document.getElementById('wspp-telefono').value.trim();
             const discord_webhook_url = document.getElementById('wspp-discord-webhook-url').value.trim();
             const webhook_url  = document.getElementById('wspp-webhook-url').value.trim();
             const exchange_datos = document.getElementById('wspp-exchange-datos').value;
-            const msgEl        = document.getElementById('wspp-msg');
 
-            if (!estrategia) {
-                msgEl.style.cssText = 'display:block;background:#fef2f2;border:1px solid #fca5a5;color:#dc2626;border-radius:5px;padding:8px 12px;font-size:12px;margin-bottom:12px;';
-                msgEl.textContent = 'Seleccioná una estrategia.';
-                return;
-            }
-            if (canal === 'discord' && !discord_webhook_url) {
-                msgEl.style.cssText = 'display:block;background:#fef2f2;border:1px solid #fca5a5;color:#dc2626;border-radius:5px;padding:8px 12px;font-size:12px;margin-bottom:12px;';
-                msgEl.textContent = 'Cargá la URL del webhook de Discord.';
-                return;
-            }
-            if (canal !== 'discord' && !telefono) {
-                msgEl.style.cssText = 'display:block;background:#fef2f2;border:1px solid #fca5a5;color:#dc2626;border-radius:5px;padding:8px 12px;font-size:12px;margin-bottom:12px;';
-                msgEl.textContent = 'Cargá el número de WhatsApp destino.';
-                return;
-            }
+            if (!estrategia) return wsppMsg('err', 'Seleccioná una estrategia.');
+            if (canal === 'discord' && !discord_webhook_url) return wsppMsg('err', 'Cargá la URL del webhook de Discord.');
+            if (canal !== 'discord' && !telefono) return wsppMsg('err', 'Cargá el número de WhatsApp destino.');
+            if (MODO_ACCIONES && !webhook_url) return wsppMsg('err', 'Cargá la Webhook URL de n8n.');
 
             try {
-                const r = await fetch('/api/wspp-config', {
+                const body = cuerpoConfigWspp({ estrategia, tipo_senal, canal, telefono, discord_webhook_url, webhook_url, exchange_datos, activo: true });
+                const r = await fetch(WSPP_API.config, {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
                     credentials: 'same-origin',
-                    body: JSON.stringify({ estrategia, tipo_senal, canal, telefono, discord_webhook_url, webhook_url, exchange_datos, activo: true })
+                    body: JSON.stringify(body)
                 });
                 if (!r.ok) throw new Error((await r.json()).error);
 
-                wsppConfig = { estrategia, tipo_senal, canal, telefono, discord_webhook_url, webhook_url, exchange_datos, activo: true };
-                document.getElementById('wspp-dot').style.background = canal === 'discord' ? '#5865F2' : '#25D366';
-
-                msgEl.style.cssText = 'display:block;background:#f0fdf4;border:1px solid #86efac;color:#16a34a;border-radius:5px;padding:8px 12px;font-size:12px;margin-bottom:12px;';
-                msgEl.textContent = `✓ Notificaciones activadas para "${estrategia}".`;
+                await cargarEstadoWspp();
+                const etiqueta = sel.selectedOptions[0] ? sel.selectedOptions[0].textContent : estrategia;
+                wsppMsg('ok', `✓ Notificaciones activadas para "${etiqueta}".`);
                 setTimeout(() => cerrarConfigWspp(), 1400);
             } catch (e) {
-                msgEl.style.cssText = 'display:block;background:#fef2f2;border:1px solid #fca5a5;color:#dc2626;border-radius:5px;padding:8px 12px;font-size:12px;margin-bottom:12px;';
-                msgEl.textContent = 'Error: ' + e.message;
+                wsppMsg('err', 'Error: ' + e.message);
             }
         }
 
         async function probarWspp() {
-            const msgEl = document.getElementById('wspp-msg');
             const btn   = document.getElementById('wspp-btn-prueba');
             btn.disabled = true;
             btn.textContent = '⏳ Enviando…';
-            msgEl.style.display = 'none';
+            document.getElementById('wspp-msg').style.display = 'none';
             try {
-                const r = await fetch('/api/wspp-test', { method: 'POST', credentials: 'same-origin' });
+                const r = await fetch(WSPP_API.test, { method: 'POST', credentials: 'same-origin' });
                 const data = await r.json();
                 if (!r.ok) throw new Error(data.error || 'Error desconocido');
-                msgEl.style.cssText = 'display:block;background:#f0fdf4;border:1px solid #86efac;color:#16a34a;border-radius:5px;padding:8px 12px;font-size:12px;margin-bottom:12px;';
-                msgEl.textContent = '✓ Mensaje de prueba enviado. Revisá tu WhatsApp.';
+                const destino = wsppConfig && wsppConfig.canal === 'discord' ? 'tu canal de Discord' : 'tu WhatsApp';
+                wsppMsg('ok', `✓ Mensaje de prueba enviado. Revisá ${destino}.`);
             } catch (e) {
-                msgEl.style.cssText = 'display:block;background:#fef2f2;border:1px solid #fca5a5;color:#dc2626;border-radius:5px;padding:8px 12px;font-size:12px;margin-bottom:12px;';
-                msgEl.textContent = 'Error: ' + e.message;
+                wsppMsg('err', 'Error: ' + e.message);
             } finally {
                 btn.disabled = false;
                 btn.textContent = '📨 Prueba';
@@ -3664,17 +3722,22 @@
         async function desactivarWspp() {
             try {
                 const cfg = wsppConfig || {};
-                await fetch('/api/wspp-config', {
+                const base = {
+                    estrategia: cfg.estrategia || '', tipo_senal: cfg.tipo_senal || 'compra',
+                    canal: cfg.canal || 'whatsapp', telefono: cfg.telefono || '',
+                    discord_webhook_url: cfg.discord_webhook_url || '', webhook_url: cfg.webhook_url || '',
+                    exchange_datos: cfg.exchange_datos || '',
+                    activo: false
+                };
+                const body = MODO_ACCIONES
+                    ? { ...base, estrategia: undefined, exchange_datos: undefined, activo_id: cfg.activo_id || '',
+                        estrategia_nombre: cfg.estrategia_nombre || '', estrategia_usuario_id: cfg.estrategia_usuario_id || null }
+                    : base;
+                await fetch(WSPP_API.config, {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
                     credentials: 'same-origin',
-                    body: JSON.stringify({
-                        estrategia: cfg.estrategia || '', tipo_senal: cfg.tipo_senal || 'compra',
-                        canal: cfg.canal || 'whatsapp', telefono: cfg.telefono || '',
-                        discord_webhook_url: cfg.discord_webhook_url || '', webhook_url: cfg.webhook_url || '',
-                        exchange_datos: cfg.exchange_datos || '',
-                        activo: false
-                    })
+                    body: JSON.stringify(body)
                 });
             } catch (_) {}
             wsppConfig = null;
@@ -3816,6 +3879,16 @@
                 <option value="ambas">⚡ Compra y venta</option>
             </select>
 
+            <!-- Solo /acciones: activo sobre el que corre la estrategia -->
+            <div id="wspp-activo-block" style="display:none;">
+                <label style="display:block;font-size:12px;font-weight:bold;color:#374151;margin-bottom:5px;">Activo</label>
+                <select id="wspp-activo-sel" style="width:100%;padding:8px 10px;border:1px solid #d1d4dc;border-radius:5px;font-size:13px;margin-bottom:4px;background:#f8fafc;box-sizing:border-box;"></select>
+                <div style="margin-bottom:14px;font-size:10px;color:#94a3b8;line-height:1.4;">
+                    La señal sale del mismo motor que el backtest de /acciones: se evalúa al cierre de cada vela de 1m.
+                </div>
+            </div>
+
+            <div id="wspp-exchange-block">
             <label style="display:block;font-size:12px;font-weight:bold;color:#374151;margin-bottom:5px;">Datos de la señal (klines, ballenas, delta)</label>
             <select id="wspp-exchange-datos" style="width:100%;padding:8px 10px;border:1px solid #d1d4dc;border-radius:5px;font-size:13px;margin-bottom:4px;background:#f8fafc;box-sizing:border-box;">
                 <option value="binance">Binance</option>
@@ -3824,6 +3897,7 @@
             <div style="margin-bottom:14px;font-size:10px;color:#94a3b8;line-height:1.4;">
                 Elegí el mismo exchange con el que backtesteás esta estrategia — si no coincide,
                 la alerta puede avisar con precios distintos a los que validaste.
+            </div>
             </div>
 
             <!-- Canal de notificación -->

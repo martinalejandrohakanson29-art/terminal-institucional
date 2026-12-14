@@ -4365,7 +4365,7 @@ app.get('/api/acciones/estrategias-guardadas', autenticar, async (req, res) => {
     try {
         await asegurarTablaEstrategiasAcciones();
         const r = await pool.query(
-            `SELECT e.nombre, e.params, e.actualizado_en, u.username AS propietario, (e.usuario_id = $1) AS es_propia
+            `SELECT e.nombre, e.params, e.actualizado_en, u.username AS propietario, e.usuario_id AS propietario_id, (e.usuario_id = $1) AS es_propia
              FROM estrategias_acciones e JOIN usuarios u ON u.id = e.usuario_id
              ORDER BY es_propia DESC, u.username ASC, e.nombre ASC`, [req.usuario.id]);
         res.json(r.rows);
@@ -4392,6 +4392,239 @@ app.delete('/api/acciones/estrategias-guardadas/:nombre', autenticar, async (req
         res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: e.message }); }
 });
+
+// ── Notificaciones de /acciones (WhatsApp / Discord vía n8n) ──
+// Mismo esquema que las de BTC (wspp_notificaciones): una config por usuario, el server llama
+// al webhook de n8n con los datos de la señal y n8n la reenvía por WhatsApp (EvolutionAPI) o
+// a Discord. La estrategia es una de /acciones/backtest (guardada propia, de otro usuario o
+// los valores del código) y la señal sale del mismo motor del backtest: cada minuto se corre
+// sobre las últimas velas de 1m y se avisa si la última vela cerrada genera una entrada.
+const NOTIF_ACC_CODIGO = '__codigo__:';   // estrategia_nombre de "valores del código" (+ id de la estrategia)
+const NOTIF_ACC_DIAS_VELAS = 14;          // velas que se leen (calentamiento de EMAs/DMI de 1h)
+const NOTIF_ACC_DIAS_EVAL = 3;            // período evaluado (estado de la posición: abierta o no)
+const NOTIF_ACC_VENTANA_MS = 5 * 60000;   // antigüedad máxima de una señal para avisarla
+let tablaNotifAccionesLista = null;
+function asegurarTablaNotifAcciones() {
+    if (!tablaNotifAccionesLista) {
+        tablaNotifAccionesLista = pool.query(`
+            CREATE TABLE IF NOT EXISTS notificaciones_acciones (
+                id SERIAL PRIMARY KEY,
+                usuario_id INTEGER REFERENCES usuarios(id) ON DELETE CASCADE,
+                activo_id VARCHAR(20) NOT NULL,
+                estrategia_nombre VARCHAR(100) NOT NULL,
+                estrategia_usuario_id INTEGER,
+                tipo_senal VARCHAR(20) NOT NULL DEFAULT 'compra',
+                canal VARCHAR(20) NOT NULL DEFAULT 'whatsapp',
+                webhook_url TEXT,
+                telefono VARCHAR(30),
+                discord_webhook_url TEXT,
+                activo BOOLEAN NOT NULL DEFAULT false,
+                ultima_senal_enviada VARCHAR(10),
+                ultima_senal_ts BIGINT,
+                actualizado_en TIMESTAMP DEFAULT NOW(),
+                UNIQUE(usuario_id)
+            )`).catch(e => { tablaNotifAccionesLista = null; throw e; });
+    }
+    return tablaNotifAccionesLista;
+}
+
+// Resuelve la estrategia de una config → { estrategia (id del motor), valores, etiqueta } o null.
+async function resolverEstrategiaNotifAcciones(nombre, usuarioId) {
+    if (nombre.startsWith(NOTIF_ACC_CODIGO)) {
+        const id = nombre.slice(NOTIF_ACC_CODIGO.length);
+        return ESTRATEGIAS_ACCIONES[id] ? { estrategia: id, valores: {}, etiqueta: `${ESTRATEGIAS_ACCIONES[id]} (código)` } : null;
+    }
+    await asegurarTablaEstrategiasAcciones();
+    const r = await pool.query('SELECT params FROM estrategias_acciones WHERE usuario_id=$1 AND nombre=$2', [usuarioId, nombre]);
+    const f = r.rows[0] && r.rows[0].params;
+    if (!f || !ESTRATEGIAS_ACCIONES[f.estrategia]) return null;
+    return { estrategia: f.estrategia, valores: f.valores || {}, etiqueta: nombre };
+}
+
+app.get('/api/acciones/notif-config', autenticar, async (req, res) => {
+    try {
+        await asegurarTablaNotifAcciones();
+        const r = await pool.query(
+            `SELECT n.activo_id, n.estrategia_nombre, n.estrategia_usuario_id, u.username AS estrategia_propietario,
+                    n.tipo_senal, n.canal, n.webhook_url, n.telefono, n.discord_webhook_url, n.activo,
+                    n.ultima_senal_enviada, n.ultima_senal_ts
+             FROM notificaciones_acciones n LEFT JOIN usuarios u ON u.id = n.estrategia_usuario_id
+             WHERE n.usuario_id=$1`, [req.usuario.id]);
+        res.json(r.rows[0] || null);
+    } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.put('/api/acciones/notif-config', autenticar, async (req, res) => {
+    const { activo_id, estrategia_nombre, estrategia_usuario_id, tipo_senal, canal, webhook_url, telefono, discord_webhook_url, activo } = req.body || {};
+    const canalNorm = canal === 'discord' ? 'discord' : 'whatsapp';
+    const tipoNorm = ['compra', 'venta', 'ambas'].includes(tipo_senal) ? tipo_senal : 'compra';
+    const activoInfo = getActivo(activo_id);
+    const esCodigo = String(estrategia_nombre || '').startsWith(NOTIF_ACC_CODIGO);
+    const duenoId = esCodigo ? null : (parseInt(estrategia_usuario_id) || req.usuario.id);
+    if (activo) {
+        if (!activoInfo) return res.status(400).json({ error: 'Activo desconocido' });
+        if (!estrategia_nombre) return res.status(400).json({ error: 'Seleccioná una estrategia' });
+        if (!webhook_url) return res.status(400).json({ error: 'Falta la Webhook URL (n8n)' });
+        if (canalNorm === 'discord' && !discord_webhook_url) return res.status(400).json({ error: 'Falta la URL del webhook de Discord' });
+        if (canalNorm === 'whatsapp' && !telefono) return res.status(400).json({ error: 'Falta el número de WhatsApp' });
+        try {
+            if (!await resolverEstrategiaNotifAcciones(String(estrategia_nombre), duenoId)) return res.status(400).json({ error: 'La estrategia no existe o no es válida' });
+        } catch (e) { return res.status(500).json({ error: e.message }); }
+    }
+    try {
+        await asegurarTablaNotifAcciones();
+        await pool.query(
+            `INSERT INTO notificaciones_acciones (usuario_id, activo_id, estrategia_nombre, estrategia_usuario_id, tipo_senal, canal,
+                                                 webhook_url, telefono, discord_webhook_url, activo, actualizado_en)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
+             ON CONFLICT (usuario_id) DO UPDATE SET
+                activo_id             = EXCLUDED.activo_id,
+                estrategia_nombre     = EXCLUDED.estrategia_nombre,
+                estrategia_usuario_id = EXCLUDED.estrategia_usuario_id,
+                tipo_senal            = EXCLUDED.tipo_senal,
+                canal                 = EXCLUDED.canal,
+                webhook_url           = EXCLUDED.webhook_url,
+                telefono              = EXCLUDED.telefono,
+                discord_webhook_url   = EXCLUDED.discord_webhook_url,
+                activo                = EXCLUDED.activo,
+                actualizado_en        = NOW()`,
+            [req.usuario.id, activoInfo ? activoInfo.id : String(activo_id || ''), String(estrategia_nombre || '').slice(0, 100), duenoId,
+             tipoNorm, canalNorm, webhook_url || null, telefono || null, discord_webhook_url || null, activo !== false]);
+        res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// POST al webhook de n8n con timeout. Devuelve la Response (o lanza si no conecta).
+async function postWebhookNotif(url, payload) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+        return await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: controller.signal });
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+app.post('/api/acciones/notif-test', autenticar, async (req, res) => {
+    try {
+        await asegurarTablaNotifAcciones();
+        const r = await pool.query('SELECT * FROM notificaciones_acciones WHERE usuario_id=$1 AND activo=true', [req.usuario.id]);
+        const cfg = r.rows[0];
+        if (!cfg) return res.status(400).json({ error: 'No hay configuración activa de notificaciones.' });
+        if (!cfg.webhook_url) return res.status(400).json({ error: 'Falta la Webhook URL.' });
+        if (cfg.canal === 'discord' ? !cfg.discord_webhook_url : !cfg.telefono) {
+            return res.status(400).json({ error: cfg.canal === 'discord' ? 'Falta la URL del webhook de Discord.' : 'Falta el número de WhatsApp.' });
+        }
+        const activo = getActivo(cfg.activo_id);
+        const est = await resolverEstrategiaNotifAcciones(cfg.estrategia_nombre, cfg.estrategia_usuario_id);
+        let precio = null;
+        if (activo) {
+            const v = await servicioActivos.klines(activo, '1m', 1).catch(() => []);
+            if (v.length) precio = v[v.length - 1][4];
+        }
+        const payload = {
+            estrategia: est ? est.etiqueta : cfg.estrategia_nombre,
+            tipo_senal: 'compra',
+            canal:      cfg.canal || 'whatsapp',
+            telefono:   cfg.telefono,
+            discord_webhook_url: cfg.discord_webhook_url,
+            simbolo:    activo ? `${activo.nombre} (${activo.simbolo})` : cfg.activo_id,
+            precio,
+            timestamp:  Date.now(),
+            seccion:    'acciones',
+            prueba:     true,
+        };
+        let resp;
+        try { resp = await postWebhookNotif(cfg.webhook_url, payload); }
+        catch (fetchErr) { return res.status(502).json({ error: 'No se pudo conectar al webhook: ' + fetchErr.message }); }
+        if (!resp.ok) return res.status(502).json({ error: `Webhook respondió ${resp.status}` });
+        console.log(`[NotifAcciones] Prueba enviada → ${cfg.canal === 'discord' ? cfg.discord_webhook_url : cfg.telefono} (${payload.estrategia})`);
+        res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// Ticker: corre la estrategia de cada config activa sobre las velas de 1m de su activo y avisa
+// si la última vela cerrada generó una entrada (la que el backtest llenaría en la apertura de
+// la siguiente). Dedup por timestamp de la vela de la señal.
+async function tickNotificacionesAcciones() {
+    try {
+        await asegurarTablaNotifAcciones();
+        const cfgs = await pool.query(
+            `SELECT * FROM notificaciones_acciones
+             WHERE activo = true AND webhook_url IS NOT NULL AND webhook_url <> ''
+               AND ((canal = 'discord' AND discord_webhook_url IS NOT NULL AND discord_webhook_url <> '')
+                 OR (canal <> 'discord' AND telefono IS NOT NULL AND telefono <> ''))`);
+        if (!cfgs.rows.length) return;
+
+        const porActivo = new Map();
+        for (const cfg of cfgs.rows) {
+            if (!porActivo.has(cfg.activo_id)) porActivo.set(cfg.activo_id, []);
+            porActivo.get(cfg.activo_id).push(cfg);
+        }
+        for (const [activoId, grupo] of porActivo) {
+            const activo = getActivo(activoId);
+            if (!activo) continue;
+            // Traer lo último antes de evaluar (si ya hay una sincronización corriendo, vuelve enseguida).
+            await servicioActivos.sincronizar(activo);
+            const ahora = Date.now();
+            const filas = await servicioActivos.filas1m(activo, ahora - NOTIF_ACC_DIAS_VELAS * 86400000);
+            if (!filas.length) continue;
+            const ultimaTs = filas[filas.length - 1][0];
+            // Velas viejas (mercado cerrado o sync caído): no hay señal "en vivo" que avisar.
+            if (ahora - ultimaTs > 3 * 60000) continue;
+
+            for (const cfg of grupo) {
+                try {
+                    const est = await resolverEstrategiaNotifAcciones(cfg.estrategia_nombre, cfg.estrategia_usuario_id);
+                    if (!est) continue;
+                    const r = estrategiasNQ.correrBacktest(est.estrategia, filas, {
+                        params: est.valores, desdeTs: ahora - NOTIF_ACC_DIAS_EVAL * 86400000, commission: 0, slippagePerc: 0, fundingPerc: 0,
+                    });
+                    // Señal de la última vela (pendiente de llenarse) o, si un tick llegó tarde, una
+                    // entrada ya llenada en los últimos minutos. Solo entradas base (no el agregado).
+                    const candidatas = [
+                        ...r.pendientes.filter(pe => !pe.agregado),
+                        ...r.trades.map(t => ({ lado: t.type === 'Long' ? 'long' : 'short', senalTs: t.signalTs, precio: t.entryPrice })),
+                    ].filter(c => c.senalTs >= ahora - NOTIF_ACC_VENTANA_MS && c.senalTs > (Number(cfg.ultima_senal_ts) || 0));
+                    if (!candidatas.length) continue;
+                    const senal = candidatas.reduce((a, b) => b.senalTs > a.senalTs ? b : a);
+
+                    const tipoSenal = senal.lado === 'long' ? 'compra' : 'venta';
+                    if (cfg.tipo_senal !== 'ambas' && cfg.tipo_senal !== tipoSenal) continue;
+
+                    const payload = {
+                        estrategia: est.etiqueta,
+                        tipo_senal: tipoSenal,
+                        canal:      cfg.canal || 'whatsapp',
+                        telefono:   cfg.telefono,
+                        discord_webhook_url: cfg.discord_webhook_url,
+                        simbolo:    `${activo.nombre} (${activo.simbolo})`,
+                        precio:     senal.precio,
+                        timestamp:  Date.now(),
+                        seccion:    'acciones',
+                    };
+                    const resp = await postWebhookNotif(cfg.webhook_url, payload);
+                    if (resp.ok || resp.status < 500) {
+                        await pool.query('UPDATE notificaciones_acciones SET ultima_senal_enviada=$1, ultima_senal_ts=$2 WHERE id=$3',
+                            [senal.lado, senal.senalTs, cfg.id]);
+                        console.log(`[NotifAcciones] ${senal.lado.toUpperCase()} — "${est.etiqueta}" (${activo.id}) → ${cfg.canal === 'discord' ? cfg.discord_webhook_url : cfg.telefono} (${cfg.canal})`);
+                    } else {
+                        console.warn(`[NotifAcciones] Webhook ${resp.status} para usuario ${cfg.usuario_id}`);
+                    }
+                } catch (e) {
+                    console.warn(`[NotifAcciones] Error en config ${cfg.id}:`, e.message);
+                }
+            }
+        }
+    } catch (e) {
+        console.error('[NotifAcciones] Error en ticker:', e.message);
+    }
+}
+// Alineado al cierre de vela (+5 s, para que la sincronización de BingX ya tenga la vela cerrada).
+setTimeout(() => {
+    tickNotificacionesAcciones();
+    setInterval(tickNotificacionesAcciones, 60 * 1000);
+}, 60000 - (Date.now() % 60000) + 5000);
 
 app.get('/api/acciones/activos', autenticar, async (req, res) => {
     try { res.json(await servicioActivos.estado()); }
