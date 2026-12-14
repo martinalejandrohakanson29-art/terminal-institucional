@@ -350,6 +350,7 @@
                 <div style="display:flex; align-items:center; gap:3px; border-left:2px solid #d1d4dc; margin-left:3px; padding-left:5px;">
                     <a href="/acciones" id="btn-nav-seccion" class="btn-tiempo" style="text-decoration:none;" title="Índices y acciones (BingX)">Acciones</a>
                     <a href="/estrategias" id="btn-nav-backtest" class="btn-tiempo" style="text-decoration:none;">Backtest</a>
+                    <a href="/footprint" id="btn-nav-footprint" class="btn-tiempo" style="text-decoration:none;" title="Footprint de BTC con imbalances por fila de precio">Footprint</a>
                     <a href="/acciones/fondeo" id="btn-nav-fondeo" class="btn-tiempo" style="display:none; text-decoration:none;" title="Simular una estrategia del backtest en una cuenta fondeada">Fondeo</a>
                     <div id="backtest-overlay-bar" style="display:none; align-items:center; gap:3px; border-left:1px solid #d1d4dc; padding-left:5px; margin-left:2px;">
                         <span style="font-size:10px;color:#2962FF;font-weight:bold;" id="backtest-overlay-count"></span>
@@ -607,7 +608,7 @@
         function prepararModoAcciones() {
             const ocultar = id => { const el = document.getElementById(id); if (el) el.style.display = 'none'; };
             ['grupo-exchange', 'grupo-ballenas', 'grupo-estrategia', 'whale-delta-display',
-             'btn-panel', 'orderbook-container', 'btn-snapshot', 'btn-rango-volumen'].forEach(ocultar);
+             'btn-panel', 'orderbook-container', 'btn-snapshot', 'btn-rango-volumen', 'btn-nav-footprint'].forEach(ocultar);
             document.getElementById('grupo-activo').style.display = 'flex';
             document.getElementById('titulo-seccion').textContent = 'Acciones';
             const nav = document.getElementById('btn-nav-seccion');

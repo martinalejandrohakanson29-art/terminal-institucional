@@ -606,6 +606,118 @@ setInterval(() => {
     }
 }, 60 * 1000);
 
+// ── FOOTPRINT / IMBALANCES (BTC) ─────────────────────────────────────
+// Cada trade del stream (aggTrade en Binance, @trade en BingX) se agrega por vela de 1m y
+// fila de precio base (FOOTPRINT_FILA_BASE, default $5) con su lado agresor. Se vuelca a BD
+// ya agregado (nunca trade por trade) y los imbalances se calculan al leer, así ratio, tamaño
+// de fila, timeframe y filtros de volumen son parámetros de consulta (ver lib/footprint.js).
+const footprint = require('./lib/footprint');
+const acumuladoresFootprint = new Map(); // `${exchange}|${mercado}` -> acumulador
+function acumuladorFootprint(exchange, mercado) {
+    const k = `${exchange}|${mercado}`;
+    let a = acumuladoresFootprint.get(k);
+    if (!a) { a = footprint.crearAcumulador(); acumuladoresFootprint.set(k, a); }
+    return a;
+}
+
+let tablasFootprintListas = null;
+function asegurarTablasFootprint() {
+    if (!tablasFootprintListas) {
+        tablasFootprintListas = pool.query(`
+            CREATE TABLE IF NOT EXISTS footprint_velas (
+                exchange  VARCHAR(20) NOT NULL,
+                mercado   VARCHAR(5)  NOT NULL,
+                open_time BIGINT      NOT NULL,
+                open NUMERIC NOT NULL, high NUMERIC NOT NULL, low NUMERIC NOT NULL, close NUMERIC NOT NULL,
+                buy NUMERIC NOT NULL, sell NUMERIC NOT NULL, trades INTEGER NOT NULL,
+                PRIMARY KEY (exchange, mercado, open_time)
+            );
+            CREATE TABLE IF NOT EXISTS footprint_filas (
+                exchange  VARCHAR(20) NOT NULL,
+                mercado   VARCHAR(5)  NOT NULL,
+                open_time BIGINT      NOT NULL,
+                precio    NUMERIC     NOT NULL,
+                buy NUMERIC NOT NULL, sell NUMERIC NOT NULL,
+                PRIMARY KEY (exchange, mercado, open_time, precio)
+            );`).catch(e => { tablasFootprintListas = null; throw e; });
+    }
+    return tablasFootprintListas;
+}
+
+// Upserts aditivos: si un trade atrasado de un minuto ya volcado llega después, se suma.
+async function grabarVelasFootprint(exchange, mercado, velas) {
+    await asegurarTablasFootprint();
+    const ex = [], me = [], t = [], o = [], h = [], l = [], c = [], b = [], se = [], n = [];
+    const fEx = [], fMe = [], fT = [], fP = [], fB = [], fS = [];
+    for (const v of velas) {
+        ex.push(exchange); me.push(mercado); t.push(v.t); o.push(v.o); h.push(v.h); l.push(v.l); c.push(v.c);
+        b.push(v.buy); se.push(v.sell); n.push(v.n);
+        for (const [p, f] of v.filas) { fEx.push(exchange); fMe.push(mercado); fT.push(v.t); fP.push(p); fB.push(f.buy); fS.push(f.sell); }
+    }
+    const cli = await pool.connect();
+    try {
+        await cli.query('BEGIN');
+        await cli.query(`
+            INSERT INTO footprint_velas (exchange, mercado, open_time, open, high, low, close, buy, sell, trades)
+            SELECT * FROM unnest($1::text[], $2::text[], $3::bigint[], $4::numeric[], $5::numeric[], $6::numeric[], $7::numeric[], $8::numeric[], $9::numeric[], $10::int[])
+            ON CONFLICT (exchange, mercado, open_time) DO UPDATE SET
+                high = GREATEST(footprint_velas.high, EXCLUDED.high),
+                low  = LEAST(footprint_velas.low, EXCLUDED.low),
+                close = EXCLUDED.close,
+                buy  = footprint_velas.buy + EXCLUDED.buy,
+                sell = footprint_velas.sell + EXCLUDED.sell,
+                trades = footprint_velas.trades + EXCLUDED.trades`,
+            [ex, me, t, o, h, l, c, b, se, n]);
+        await cli.query(`
+            INSERT INTO footprint_filas (exchange, mercado, open_time, precio, buy, sell)
+            SELECT * FROM unnest($1::text[], $2::text[], $3::bigint[], $4::numeric[], $5::numeric[], $6::numeric[])
+            ON CONFLICT (exchange, mercado, open_time, precio) DO UPDATE SET
+                buy  = footprint_filas.buy + EXCLUDED.buy,
+                sell = footprint_filas.sell + EXCLUDED.sell`,
+            [fEx, fMe, fT, fP, fB, fS]);
+        await cli.query('COMMIT');
+    } catch (e) {
+        await cli.query('ROLLBACK').catch(() => {});
+        throw e;
+    } finally {
+        cli.release();
+    }
+}
+
+async function flushFootprint() {
+    for (const [k, acc] of acumuladoresFootprint) {
+        const velas = acc.extraerCerrados();
+        if (!velas.length) continue;
+        const [exchange, mercado] = k.split('|');
+        try {
+            await grabarVelasFootprint(exchange, mercado, velas);
+        } catch (e) {
+            console.error(`[Footprint ${k}] Error al volcar ${velas.length} velas (se reintenta):`, e.message);
+            acc.reinsertar(velas); // nada se pierde por un corte de BD; se re-suma en el próximo ciclo
+        }
+    }
+}
+setInterval(flushFootprint, 20 * 1000);
+
+// Retención: el footprint pesa bastante más que las velas (decenas de filas por minuto).
+const DIAS_RETENCION_FOOTPRINT = process.env.FOOTPRINT_RETENCION_DIAS !== undefined
+    ? parseInt(process.env.FOOTPRINT_RETENCION_DIAS)
+    : 90;
+async function podarFootprint() {
+    if (!(DIAS_RETENCION_FOOTPRINT > 0)) return;
+    try {
+        await asegurarTablasFootprint();
+        const corte = Date.now() - DIAS_RETENCION_FOOTPRINT * 86400000;
+        const r = await pool.query(`DELETE FROM footprint_filas WHERE open_time < $1`, [corte]);
+        await pool.query(`DELETE FROM footprint_velas WHERE open_time < $1`, [corte]);
+        if (r.rowCount > 0) console.log(`[Footprint] Retención: ${r.rowCount} filas de más de ${DIAS_RETENCION_FOOTPRINT} días eliminadas.`);
+    } catch (e) {
+        console.error('[Footprint] Error en retención:', e.message);
+    }
+}
+setInterval(podarFootprint, 24 * 3600 * 1000);
+setTimeout(podarFootprint, 90 * 1000);
+
 // --- CAZADOR DE BALLENAS (uno por cada exchange en ingesta) ---
 // Binance expone dos feeds planos (spot + perp, JSON sin comprimir); BingX expone uno solo
 // (perp) con framing propio (gzip + ping/pong), resuelto adentro de ex.whaleFeeds[i].connect.
@@ -680,9 +792,11 @@ function crearIngestaBallenas(ex) {
             wsConectando.delete(mercado);
             console.log(`✅ Cazador de ballenas (${mercado}, ${ex.name}) conectado.`);
         };
+        const fpAcc = acumuladorFootprint(ex.name, mercado);
         const onTrade = (trade) => {
             latidoWS(nombreFeed);
             manejarTradeBallena(mercado, trade);
+            fpAcc.agregarTrade(trade);
         };
         const onClose = () => {
             wsConectando.delete(mercado);
@@ -978,6 +1092,72 @@ app.get('/api/ballenas', autenticar, async (req, res) => {
         res.json(resultado.rows);
     } catch (error) {
         res.status(500).json({ error: 'Error interno del servidor' });
+    }
+});
+
+// Footprint con imbalances diagonales. Todo parametrizable por query:
+//   mercado=PERP|SPOT · tf=1|3|5|15 (min) · fila=$ por fila (múltiplo de la fila base)
+//   ratio=3 (300%) · minOpuesto · minFila (BTC) · apilado=3 · velas=60
+app.get('/api/footprint', autenticar, async (req, res) => {
+    const exVista = exchangeConsultado(req);
+    const mercado = ['SPOT', 'PERP'].includes(String(req.query.mercado).toUpperCase()) ? String(req.query.mercado).toUpperCase() : 'PERP';
+    const tfMin = [1, 3, 5, 15].includes(parseInt(req.query.tf)) ? parseInt(req.query.tf) : 1;
+    const base = footprint.FILA_BASE;
+    const filaPedida = Number(req.query.fila) > 0 ? Number(req.query.fila) : 10;
+    const tamFila = Math.max(base, Math.round(filaPedida / base) * base); // múltiplo exacto de la fila base
+    const nVelas = Math.min(Math.max(parseInt(req.query.velas) || 60, 5), 300);
+    const opts = {
+        tfMin, tamFila,
+        ratio: Number(req.query.ratio) > 1 ? Number(req.query.ratio) : 3,
+        minOpuesto: Math.max(0, Number(req.query.minOpuesto) || 0),
+        minFila: Math.max(0, Number(req.query.minFila) || 0),
+        minApilado: Math.max(2, parseInt(req.query.apilado) || 3),
+    };
+    const tfMs = tfMin * 60000;
+    const hasta = Number(req.query.hasta) > 0 ? Number(req.query.hasta) : Date.now();
+    const desde = Math.floor(hasta / tfMs) * tfMs - (nVelas - 1) * tfMs;
+    try {
+        await asegurarTablasFootprint();
+        const [rv, rf] = await Promise.all([
+            pool.query(`SELECT open_time, open, high, low, close FROM footprint_velas
+                        WHERE exchange = $1 AND mercado = $2 AND open_time >= $3 AND open_time <= $4 ORDER BY open_time`,
+                [exVista.name, mercado, desde, hasta]),
+            pool.query(`SELECT open_time, precio, buy, sell FROM footprint_filas
+                        WHERE exchange = $1 AND mercado = $2 AND open_time >= $3 AND open_time <= $4`,
+                [exVista.name, mercado, desde, hasta]),
+        ]);
+        const porMinuto = new Map();
+        for (const r of rv.rows) porMinuto.set(Number(r.open_time), {
+            t: Number(r.open_time), o: Number(r.open), h: Number(r.high), l: Number(r.low), c: Number(r.close), buy: 0, sell: 0, n: 0, filas: new Map(),
+        });
+        for (const r of rf.rows) {
+            const v = porMinuto.get(Number(r.open_time));
+            if (v) v.filas.set(Number(r.precio), { buy: Number(r.buy), sell: Number(r.sell) });
+        }
+        // Lo que todavía está en memoria (vela en curso + minutos sin volcar) se suma encima.
+        const acc = acumuladoresFootprint.get(`${exVista.name}|${mercado}`);
+        if (acc) for (const v of acc.pendientes(desde)) {
+            if (v.t > hasta) continue;
+            const cur = porMinuto.get(v.t);
+            if (cur) footprint.fusionarVela(cur, v); else porMinuto.set(v.t, v);
+        }
+        const velas1m = [...porMinuto.values()].sort((a, b) => a.t - b.t);
+        const { velas, params } = footprint.calcularFootprint(velas1m, opts);
+        const recientes = velas.slice(-10);
+        res.json({
+            exchange: exVista.name, mercado, filaBase: base, params,
+            velas,
+            zonas: footprint.zonasDeImbalance(velas, { minVelas: 2 }),
+            distribucion: footprint.distribucionFilas(velas),
+            marcador: {
+                ventana: { buy: velas.reduce((s, v) => s + v.buyImb, 0), sell: velas.reduce((s, v) => s + v.sellImb, 0) },
+                ultimas10: { buy: recientes.reduce((s, v) => s + v.buyImb, 0), sell: recientes.reduce((s, v) => s + v.sellImb, 0) },
+            },
+            enIngesta: !!acc,
+        });
+    } catch (e) {
+        console.error('Error /api/footprint:', e.message);
+        res.status(500).json({ error: 'Error al calcular el footprint' });
     }
 });
 
@@ -4870,6 +5050,7 @@ app.get('/admin', (req, res) => res.sendFile(path.join(__dirname, 'public', 'adm
 app.get('/estrategias', (req, res) => res.sendFile(path.join(__dirname, 'public', 'estrategias.html')));
 // /acciones reusa la misma terminal: el front detecta la ruta y entra en "modo acciones"
 // (solo gráfico + indicadores de precio, sin ballenas/OI/auto-trading de BTC).
+app.get('/footprint', (req, res) => res.sendFile(path.join(__dirname, 'public', 'footprint.html')));
 app.get('/acciones', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 app.get('/acciones/backtest', (req, res) => res.sendFile(path.join(__dirname, 'public', 'acciones-backtest.html')));
 app.get('/acciones/fondeo', (req, res) => res.sendFile(path.join(__dirname, 'public', 'acciones-fondeo.html')));

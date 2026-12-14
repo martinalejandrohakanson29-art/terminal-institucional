@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Footprint · BTC</title>
+    <link rel="icon" href="data:,">
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: Arial, sans-serif; background: #f0f2f5; color: #1e1e1e; height: 100vh; overflow: hidden; display: flex; flex-direction: column; }
+        #header { background: #fff; border-bottom: 1px solid #d1d4dc; padding: 0 16px; display: flex; align-items: center; gap: 14px; height: 48px; flex-shrink: 0; }
+        #header h2 { font-size: 1rem; white-space: nowrap; }
+        .back-link { color: #2962FF; text-decoration: none; font-size: 13px; white-space: nowrap; }
+        .back-link:hover { text-decoration: underline; }
+        #controles { display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; overflow-x: auto; flex: 1; }
+        .ctl { display: flex; align-items: center; gap: 4px; font-size: 11px; color: #64748b; white-space: nowrap; }
+        .ctl select, .ctl input { padding: 3px 5px; border: 1px solid #d1d4dc; border-radius: 4px; font-size: 12px; background: #f8fafc; color: #1e1e1e; }
+        .ctl input { width: 58px; text-align: right; }
+        .btn-sm { padding: 4px 9px; border: 1px solid #d1d4dc; border-radius: 4px; font-size: 11px; background: #f8fafc; color: #374151; cursor: pointer; white-space: nowrap; }
+        .btn-sm:hover { background: #e2e8f0; }
+        .btn-sm.on { background: #2962FF; color: #fff; border-color: #2962FF; }
+        #estado { font-size: 11px; color: #94a3b8; white-space: nowrap; }
+
+        #main { display: flex; flex: 1; min-height: 0; }
+        #grafico-wrap { flex: 1; overflow: auto; position: relative; background: #fff; }
+        #grafico { display: block; }
+        #lateral { width: 270px; min-width: 270px; background: #fff; border-left: 1px solid #d1d4dc; overflow-y: auto; }
+        .sec { border-bottom: 1px solid #f0f2f5; padding: 10px 14px; }
+        .sec h3 { font-size: 10px; font-weight: bold; color: #94a3b8; text-transform: uppercase; letter-spacing: .6px; margin-bottom: 8px; }
+        .marcador { display: flex; align-items: baseline; justify-content: center; gap: 10px; font-size: 30px; font-weight: bold; font-family: monospace; }
+        .marcador .b { color: #26a69a; } .marcador .s { color: #ef5350; } .marcador .sep { color: #cbd5e1; font-size: 22px; }
+        .marcador-lbl { display: flex; justify-content: space-between; font-size: 10px; color: #94a3b8; margin-top: 2px; padding: 0 30px; }
+        .veredicto { text-align: center; font-size: 12px; margin-top: 6px; font-weight: bold; }
+        .sub-marcador { text-align: center; font-size: 11px; color: #64748b; margin-top: 6px; }
+        table.tbl { width: 100%; border-collapse: collapse; font-size: 11px; font-family: monospace; }
+        table.tbl th { text-align: right; font-size: 9px; color: #94a3b8; font-weight: normal; padding: 2px 4px; }
+        table.tbl td { text-align: right; padding: 2px 4px; border-top: 1px solid #f8fafc; }
+        table.tbl th:first-child, table.tbl td:first-child { text-align: left; }
+        .nota { font-size: 10px; color: #94a3b8; line-height: 1.45; }
+        .vacio { padding: 40px; text-align: center; color: #94a3b8; font-size: 13px; line-height: 1.6; }
+        .z-b { color: #26a69a; font-weight: bold; } .z-s { color: #ef5350; font-weight: bold; }
+    </style>
+</head>
+<body>
+<div id="header">
+    <a class="back-link" href="/terminal">← Terminal</a>
+    <h2>Footprint BTC</h2>
+    <div id="controles">
+        <label class="ctl">Exchange <select id="c-exchange"><option value="binance">Binance</option><option value="bingx">BingX</option></select></label>
+        <label class="ctl">Mercado <select id="c-mercado"><option value="PERP">Perpetuo</option><option value="SPOT">Spot</option></select></label>
+        <label class="ctl">TF <select id="c-tf"><option value="1">1m</option><option value="3">3m</option><option value="5">5m</option><option value="15">15m</option></select></label>
+        <label class="ctl" title="Dólares de precio por fila del footprint (múltiplo de la fila base)">$/fila <select id="c-fila"><option>5</option><option selected>10</option><option>20</option><option>25</option><option>50</option></select></label>
+        <label class="ctl" title="Imbalance: el lado agresor tiene que superar este % del lado opuesto en la fila diagonal. 300% = 3 veces.">Imb % <input id="c-ratio" type="number" value="300" min="110" step="50"></label>
+        <label class="ctl" title="Volumen mínimo (BTC) del lado opuesto en la fila diagonal. Evita el 'imbalance infinito' contra 0. 0 = como TradingView.">Mín opuesto <input id="c-minop" type="number" value="0" min="0" step="0.1"></label>
+        <label class="ctl" title="Volumen mínimo (BTC) de la fila marcada (compra + venta). 0 = sin filtro.">Mín fila <input id="c-minfila" type="number" value="0" min="0" step="0.5"></label>
+        <label class="ctl" title="Cuántas filas consecutivas con imbalance cuentan como 'apilado'">Apilado <input id="c-apilado" type="number" value="3" min="2" step="1" style="width:44px"></label>
+        <label class="ctl">Velas <input id="c-velas" type="number" value="40" min="5" max="300" step="5" style="width:50px"></label>
+        <button class="btn-sm on" id="b-vivo" title="Refrescar cada 3 segundos">● Vivo</button>
+    </div>
+    <span id="estado"></span>
+</div>
+<div id="main">
+    <div id="grafico-wrap"><canvas id="grafico"></canvas><div id="vacio" class="vacio" style="display:none"></div></div>
+    <div id="lateral">
+        <div class="sec">
+            <h3>Marcador · últimas 10 velas</h3>
+            <div class="marcador"><span class="b" id="m-b">–</span><span class="sep">–</span><span class="s" id="m-s">–</span></div>
+            <div class="marcador-lbl"><span>BUY IMB</span><span>SELL IMB</span></div>
+            <div class="veredicto" id="m-veredicto"></div>
+            <div class="sub-marcador" id="m-ventana"></div>
+        </div>
+        <div class="sec">
+            <h3>Vela actual</h3>
+            <div id="vela-actual" class="nota">—</div>
+        </div>
+        <div class="sec">
+            <h3>Zonas repetidas (≥2 velas)</h3>
+            <div id="zonas" class="nota">—</div>
+        </div>
+        <div class="sec">
+            <h3>Distribución de volumen por fila (BTC)</h3>
+            <div id="distrib" class="nota">—</div>
+            <p class="nota" style="margin-top:6px">Para elegir los filtros: un <b>Mín opuesto</b> cerca del p25 por lado y un <b>Mín fila</b> cerca del p25–p50 de la fila total suelen limpiar el ruido sin perder lo importante.</p>
+        </div>
+        <div class="sec">
+            <h3>Cómo se calcula</h3>
+            <p class="nota">Cada trade del stream trae el lado agresor (comprador o vendedor). Se suma por vela y por fila de precio.<br><br>
+            <b class="z-b">Buy IMB</b> en una fila: la compra supera Imb% × la venta de la fila <i>de abajo</i> (diagonal).<br>
+            <b class="z-s">Sell IMB</b> en una fila: la venta supera Imb% × la compra de la fila <i>de arriba</i>.<br><br>
+            Cada celda muestra <b>venta × compra</b>. Recuadro gris = POC (fila con más volumen). Barra lateral = imbalances apilados.<br><br>
+            El historial empieza cuando el servidor arrancó con esta función: no hay datos de antes.</p>
+        </div>
+    </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const CTRL = ['c-exchange', 'c-mercado', 'c-tf', 'c-fila', 'c-ratio', 'c-minop', 'c-minfila', 'c-apilado', 'c-velas'];
+const LS_KEY = 'footprint-ctrl-v1';
+let datos = null, vivo = true, timer = null, primeraCarga = true, pidiendo = false;
+
+// Persistencia de los controles entre visitas.
+try {
+    const g = JSON.parse(localStorage.getItem(LS_KEY) || '{}');
+    for (const id of CTRL) if (g[id] !== undefined) $(id).value = g[id];
+    if (g.vivo === false) vivo = false;
+} catch (_) {}
+function guardarCtrl() {
+    const g = { vivo };
+    for (const id of CTRL) g[id] = $(id).value;
+    localStorage.setItem(LS_KEY, JSON.stringify(g));
+}
+for (const id of CTRL) $(id).addEventListener('change', () => { guardarCtrl(); primeraCarga = true; cargar(); });
+$('b-vivo').addEventListener('click', () => { vivo = !vivo; guardarCtrl(); pintarBotonVivo(); programar(); });
+function pintarBotonVivo() { $('b-vivo').classList.toggle('on', vivo); $('b-vivo').textContent = vivo ? '● Vivo' : '○ Pausado'; }
+pintarBotonVivo();
+
+async function cargar() {
+    if (pidiendo) return;
+    pidiendo = true;
+    const q = new URLSearchParams({
+        exchange: $('c-exchange').value, mercado: $('c-mercado').value, tf: $('c-tf').value,
+        fila: $('c-fila').value, ratio: (Number($('c-ratio').value) || 300) / 100,
+        minOpuesto: $('c-minop').value || 0, minFila: $('c-minfila').value || 0,
+        apilado: $('c-apilado').value || 3, velas: $('c-velas').value || 40,
+    });
+    try {
+        const r = await fetch('/api/footprint?' + q);
+        if (r.status === 401) { location.href = '/'; return; }
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error || r.status);
+        datos = j;
+        $('estado').textContent = 'Actualizado ' + new Date().toLocaleTimeString();
+        render();
+    } catch (e) {
+        $('estado').textContent = 'Error: ' + e.message;
+    } finally {
+        pidiendo = false;
+    }
+}
+function programar() {
+    clearInterval(timer);
+    if (vivo) timer = setInterval(cargar, 3000);
+}
+
+// ── Formato ──
+const fmtVol = (x) => !x ? '' : x >= 100 ? x.toFixed(0) : x >= 10 ? x.toFixed(1) : x.toFixed(2);
+const fmtP = (p) => p.toLocaleString('es-AR', { maximumFractionDigits: 2 });
+const hora = (t) => new Date(t).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
+
+// ── Dibujo ──
+const COL_W = 118, ROW_H = 15, EJE_W = 70, CAB_H = 22, PIE_H = 48;
+const VERDE = '#26a69a', ROJO = '#ef5350';
+
+function render() {
+    const velas = datos.velas;
+    renderLateral();
+    const vacio = $('vacio'), cv = $('grafico');
+    if (!velas.length) {
+        cv.style.display = 'none'; vacio.style.display = 'block';
+        vacio.innerHTML = datos.enIngesta
+            ? 'Todavía no hay trades agregados para esta ventana.<br>El footprint se arma en vivo: en un minuto aparece la primera vela.'
+            : `El servidor no está recibiendo trades de <b>${datos.exchange} ${datos.mercado}</b>.<br>Revisá EXCHANGES_INGESTA (BingX solo tiene perpetuo).`;
+        return;
+    }
+    cv.style.display = 'block'; vacio.style.display = 'none';
+
+    const paso = datos.params.tamFila;
+    let pMax = -Infinity, pMin = Infinity;
+    for (const v of velas) for (const f of v.filas) { pMax = Math.max(pMax, f.p); pMin = Math.min(pMin, f.p); }
+    const nFilas = Math.round((pMax - pMin) / paso) + 1;
+    const W = EJE_W + velas.length * COL_W + 10;
+    const H = CAB_H + nFilas * ROW_H + PIE_H;
+    const dpr = window.devicePixelRatio || 1;
+    cv.width = W * dpr; cv.height = H * dpr;
+    cv.style.width = W + 'px'; cv.style.height = H + 'px';
+    const ctx = cv.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    const yDe = (p) => CAB_H + Math.round((pMax - p) / paso) * ROW_H;
+
+    // Eje de precios + grilla
+    ctx.font = '10px monospace'; ctx.textBaseline = 'middle';
+    for (let i = 0; i < nFilas; i++) {
+        const p = pMax - i * paso, y = CAB_H + i * ROW_H;
+        if (i % 2 === 0) { ctx.fillStyle = '#fafbfc'; ctx.fillRect(EJE_W, y, W - EJE_W, ROW_H); }
+        ctx.fillStyle = '#94a3b8'; ctx.textAlign = 'right';
+        ctx.fillText(fmtP(p), EJE_W - 6, y + ROW_H / 2);
+    }
+
+    // Zonas repetidas: franja de fondo en toda la ventana
+    for (const z of datos.zonas) {
+        const y = yDe(z.p);
+        ctx.fillStyle = z.velasBuy >= z.velasSell ? 'rgba(38,166,154,.07)' : 'rgba(239,83,80,.07)';
+        ctx.fillRect(EJE_W, y, W - EJE_W, ROW_H);
+    }
+
+    velas.forEach((v, k) => {
+        const x0 = EJE_W + k * COL_W;
+        // separador
+        ctx.strokeStyle = '#eef0f3'; ctx.beginPath(); ctx.moveTo(x0 + 0.5, CAB_H); ctx.lineTo(x0 + 0.5, H - PIE_H); ctx.stroke();
+        // cabecera: hora
+        ctx.fillStyle = '#64748b'; ctx.textAlign = 'center'; ctx.font = '10px Arial';
+        ctx.fillText(hora(v.t), x0 + COL_W / 2, CAB_H / 2);
+
+        // mini vela OHLC a la izquierda de la columna
+        const alcista = v.c >= v.o, colVela = alcista ? VERDE : ROJO;
+        const yH = yDe(Math.floor(v.h / paso) * paso), yL = yDe(Math.floor(v.l / paso) * paso) + ROW_H;
+        const yO = yDe(Math.floor(v.o / paso) * paso) + ROW_H / 2, yC = yDe(Math.floor(v.c / paso) * paso) + ROW_H / 2;
+        ctx.fillStyle = colVela;
+        ctx.fillRect(x0 + 7, yH, 1, yL - yH);
+        ctx.fillRect(x0 + 4, Math.min(yO, yC) - 1, 7, Math.max(2, Math.abs(yC - yO) + 2));
+
+        // máximo de volumen de la vela para la intensidad de las barras
+        let maxLado = 0;
+        for (const f of v.filas) maxLado = Math.max(maxLado, f.buy, f.sell);
+
+        const xs = x0 + 16, wCel = (COL_W - 22) / 2; // celda venta | celda compra
+        ctx.font = '10px monospace';
+        for (const f of v.filas) {
+            const y = yDe(f.p);
+            // barras de volumen de fondo
+            if (maxLado > 0) {
+                ctx.fillStyle = 'rgba(239,83,80,.13)';
+                const ws = wCel * f.sell / maxLado; ctx.fillRect(xs + wCel - ws, y + 1, ws, ROW_H - 2);
+                ctx.fillStyle = 'rgba(38,166,154,.13)';
+                ctx.fillRect(xs + wCel + 2, y + 1, wCel * f.buy / maxLado, ROW_H - 2);
+            }
+            if (f.sellImb) { ctx.fillStyle = 'rgba(239,83,80,.85)'; ctx.fillRect(xs, y + 1, wCel, ROW_H - 2); }
+            if (f.buyImb) { ctx.fillStyle = 'rgba(38,166,154,.85)'; ctx.fillRect(xs + wCel + 2, y + 1, wCel, ROW_H - 2); }
+            ctx.textAlign = 'right';
+            ctx.fillStyle = f.sellImb ? '#fff' : '#b91c1c'; ctx.font = f.sellImb ? 'bold 10px monospace' : '10px monospace';
+            ctx.fillText(fmtVol(f.sell), xs + wCel - 3, y + ROW_H / 2 + 0.5);
+            ctx.textAlign = 'left';
+            ctx.fillStyle = f.buyImb ? '#fff' : '#0f766e'; ctx.font = f.buyImb ? 'bold 10px monospace' : '10px monospace';
+            ctx.fillText(fmtVol(f.buy), xs + wCel + 5, y + ROW_H / 2 + 0.5);
+            if (f.p === v.poc) { ctx.strokeStyle = '#64748b'; ctx.lineWidth = 1; ctx.strokeRect(xs - 0.5, y + 0.5, wCel * 2 + 3, ROW_H - 1); }
+        }
+        // imbalances apilados: barra vertical a la derecha de la columna
+        for (const a of v.apiladosBuy) { ctx.fillStyle = VERDE; const y1 = yDe(a.hasta), y2 = yDe(a.desde) + ROW_H; ctx.fillRect(x0 + COL_W - 5, y1 + 1, 3, y2 - y1 - 2); }
+        for (const a of v.apiladosSell) { ctx.fillStyle = ROJO; const y1 = yDe(a.hasta), y2 = yDe(a.desde) + ROW_H; ctx.fillRect(x0 + COL_W - 5, y1 + 1, 3, y2 - y1 - 2); }
+
+        // pie: conteo de imbalances + delta
+        const yp = H - PIE_H + 6;
+        ctx.textAlign = 'center'; ctx.font = 'bold 11px Arial';
+        const domina = v.buyImb > v.sellImb ? VERDE : v.sellImb > v.buyImb ? ROJO : '#94a3b8';
+        ctx.fillStyle = '#f8fafc'; ctx.fillRect(x0 + 6, yp, COL_W - 12, 18);
+        ctx.strokeStyle = domina; ctx.strokeRect(x0 + 6.5, yp + 0.5, COL_W - 13, 17);
+        ctx.fillStyle = VERDE; ctx.fillText('B ' + v.buyImb, x0 + COL_W / 2 - 22, yp + 9.5);
+        ctx.fillStyle = '#cbd5e1'; ctx.fillText('·', x0 + COL_W / 2, yp + 9.5);
+        ctx.fillStyle = ROJO; ctx.fillText('S ' + v.sellImb, x0 + COL_W / 2 + 22, yp + 9.5);
+        ctx.font = '10px monospace'; ctx.fillStyle = v.delta >= 0 ? VERDE : ROJO;
+        ctx.fillText('Δ ' + (v.delta >= 0 ? '+' : '') + v.delta.toFixed(2), x0 + COL_W / 2, yp + 30);
+    });
+
+    // En la primera carga (o al cambiar parámetros) ir a la última vela, centrado en su cierre.
+    if (primeraCarga) {
+        primeraCarga = false;
+        const wrap = $('grafico-wrap'), ult = velas[velas.length - 1];
+        wrap.scrollLeft = W;
+        wrap.scrollTop = Math.max(0, yDe(Math.floor(ult.c / paso) * paso) - wrap.clientHeight / 2);
+    }
+}
+
+function renderLateral() {
+    const m = datos.marcador;
+    $('m-b').textContent = m.ultimas10.buy; $('m-s').textContent = m.ultimas10.sell;
+    const d = m.ultimas10.buy - m.ultimas10.sell;
+    $('m-veredicto').innerHTML = d > 0 ? '<span class="z-b">A favor de la compra</span>' : d < 0 ? '<span class="z-s">A favor de la venta</span>' : '<span style="color:#94a3b8">Empate</span>';
+    $('m-ventana').textContent = `Toda la ventana (${datos.velas.length} velas): ${m.ventana.buy} – ${m.ventana.sell}`;
+
+    const v = datos.velas[datos.velas.length - 1];
+    $('vela-actual').innerHTML = !v ? '—' : `
+        <table class="tbl">
+            <tr><td>Hora</td><td>${hora(v.t)}</td></tr>
+            <tr><td>Imbalances</td><td><span class="z-b">B ${v.buyImb}</span> · <span class="z-s">S ${v.sellImb}</span></td></tr>
+            <tr><td>Delta</td><td class="${v.delta >= 0 ? 'z-b' : 'z-s'}">${v.delta >= 0 ? '+' : ''}${v.delta.toFixed(3)}</td></tr>
+            <tr><td>Volumen</td><td>${v.vol.toFixed(3)}</td></tr>
+            <tr><td>POC</td><td>${fmtP(v.poc)}</td></tr>
+            ${v.apiladosBuy.map(a => `<tr><td class="z-b">Apilado buy</td><td>${fmtP(a.desde)}–${fmtP(a.hasta)} (${a.filas})</td></tr>`).join('')}
+            ${v.apiladosSell.map(a => `<tr><td class="z-s">Apilado sell</td><td>${fmtP(a.desde)}–${fmtP(a.hasta)} (${a.filas})</td></tr>`).join('')}
+        </table>`;
+
+    const zs = datos.zonas;
+    $('zonas').innerHTML = !zs.length ? 'Sin filas con imbalances en 2 velas o más.' : `
+        <table class="tbl"><tr><th>Precio</th><th>Velas buy</th><th>Velas sell</th></tr>
+        ${zs.slice(0, 25).map(z => `<tr><td>${fmtP(z.p)}</td><td class="${z.velasBuy ? 'z-b' : ''}">${z.velasBuy || ''}</td><td class="${z.velasSell ? 'z-s' : ''}">${z.velasSell || ''}</td></tr>`).join('')}
+        </table>`;
+
+    const ds = datos.distribucion;
+    const fila = (lbl, d) => !d ? '' : `<tr><td>${lbl}</td><td>${d.p10}</td><td>${d.p25}</td><td>${d.p50}</td><td>${d.p75}</td><td>${d.p90}</td></tr>`;
+    $('distrib').innerHTML = !ds.filaTotal ? '—' : `
+        <table class="tbl"><tr><th></th><th>p10</th><th>p25</th><th>p50</th><th>p75</th><th>p90</th></tr>
+        ${fila('Fila', ds.filaTotal)}${fila('Lado', ds.porLado)}</table>`;
+}
+
+cargar();
+programar();
+</script>
+</body>
+</html>
