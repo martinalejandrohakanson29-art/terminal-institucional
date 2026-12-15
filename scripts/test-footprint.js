@@ -82,4 +82,51 @@ test('apilados y zonas repetidas', () => {
     assert.ok(distribucionFilas(r.velas).filaTotal.p50 > 0);
 });
 
+const evaluar = require('../public/footprint-indicator');
+const opciones = {
+    filtro:true, modo:'Cualquiera', minBuy:3, minSell:3, delta:15,
+    pintar:true, bg:'Delta', bgBuy:'verde', bgSell:'rojo', labels:true,
+    buy:'B', sell:'S', tick:0.1, offset:5, pos:'Según delta',
+};
+const dato = { buyImb:3, sellImb:4, delta:15, vol:100, l:100, h:110 };
+test('vela en curso con fondo pero sin etiqueta y umbral inclusivo', () => {
+    const a = evaluar(dato, opciones, false);
+    assert.strictEqual(a.fondo, 'verde');
+    assert.deepStrictEqual(a.lineas, []);
+    const b = evaluar(dato, opciones, true);
+    assert.strictEqual(b.color, 'S');
+    assert.strictEqual(b.precio, 99.5);
+    assert.strictEqual(b.lineas.length, 6);
+});
+test('modos de fondo, empate y posición según delta', () => {
+    assert.strictEqual(evaluar(dato, {...opciones,bg:'Imbalance'},true).fondo,'rojo');
+    assert.strictEqual(evaluar(dato, {...opciones,bg:'Delta + Imbalance'},true).fondo,null);
+    const a = evaluar({...dato, delta:-15, buyImb:4}, opciones,true);
+    assert.strictEqual(a.precio,110.5);
+    assert.strictEqual(a.color,'S');
+    assert.strictEqual(a.fondo,'rojo');
+});
+test('filtros de conteo y contenido de la etiqueta', () => {
+    for (const modo of ['Solo SELL','Ambos','Solo BUY','Cualquiera']) {
+        const a = evaluar({...dato,sellImb:0},{...opciones,modo,tipo:'Solo Delta'},true);
+        assert.deepStrictEqual(a.lineas, ['Solo SELL','Ambos'].includes(modo) ? [] : ['Δ 15%']);
+    }
+    const a = evaluar(dato,{...opciones,minBuy:20,minSell:20,filtro:false,tipo:'Solo IMB'},true);
+    assert.deepStrictEqual(a.lineas,['BUY IMB: 3','SELL IMB: 4']);
+});
+test('detalle por precio, área de valor y resolución histórica', () => {
+    const cache = require('../lib/footprint').crearDetalle();
+    const v = vela(60000,{100:[1,9]}, {h:104});
+    const opts = {indicador:true,base:5,tamFila:2};
+    cache.agregarTrade({price:104,qty:9,ts:60000,isSell:false});
+    cache.aplicar([v]);
+    assert.strictEqual(calcularFootprint([v],opts).velas[0].ancho,5);
+    cache.agregarTrade({price:100,qty:1,ts:60000,isSell:true});
+    cache.aplicar([v]);
+    const a = calcularFootprint([v],opts).velas[0];
+    assert.deepStrictEqual([a.ancho,a.val,a.vah,a.buyImb,a.vol],[2,104,104,1,10]);
+    assert.strictEqual(calcularFootprint([v],{...opts,valueArea:100}).velas[0].val,100);
+    assert.strictEqual(calcularFootprint([v,vela(120000,{105:[1,1]})],{...opts,tfMin:3}).velas[0].ancho,5);
+});
+
 console.log(`\n${ok} tests OK`);

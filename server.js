@@ -616,7 +616,11 @@ const acumuladoresFootprint = new Map(); // `${exchange}|${mercado}` -> acumulad
 function acumuladorFootprint(exchange, mercado) {
     const k = `${exchange}|${mercado}`;
     let a = acumuladoresFootprint.get(k);
-    if (!a) { a = footprint.crearAcumulador(); acumuladoresFootprint.set(k, a); }
+    if (!a) {
+        a = footprint.crearAcumulador();
+        a.detalle = footprint.crearDetalle();
+        acumuladoresFootprint.set(k, a);
+    }
     return a;
 }
 
@@ -797,6 +801,7 @@ function crearIngestaBallenas(ex) {
             latidoWS(nombreFeed);
             manejarTradeBallena(mercado, trade);
             fpAcc.agregarTrade(trade);
+            fpAcc.detalle.agregarTrade(trade);
         };
         const onClose = () => {
             wsConectando.delete(mercado);
@@ -1103,12 +1108,15 @@ app.get('/api/footprint', autenticar, async (req, res) => {
     const mercado = ['SPOT', 'PERP'].includes(String(req.query.mercado).toUpperCase()) ? String(req.query.mercado).toUpperCase() : 'PERP';
     const tfMin = [1, 3, 5, 15].includes(parseInt(req.query.tf)) ? parseInt(req.query.tf) : 1;
     const base = footprint.FILA_BASE;
+    const indicador = req.query.vista === 'indicador';
+    const tick = Math.max(0.01, Math.min(100, Number(req.query.tick) || (mercado === 'SPOT' ? 0.01 : 0.1)));
+    const ticks = Math.max(1, Math.min(100000, parseInt(req.query.ticks) || 20));
     const filaPedida = Number(req.query.fila) > 0 ? Number(req.query.fila) : 10;
-    const tamFila = Math.max(base, Math.round(filaPedida / base) * base); // múltiplo exacto de la fila base
-    const nVelas = Math.min(Math.max(parseInt(req.query.velas) || 60, 5), 300);
+    const tamFila = indicador ? Number((tick * ticks).toFixed(8)) : Math.max(base, Math.round(filaPedida / base) * base); // múltiplo exacto de la fila base
+    const nVelas = Math.min(Math.max(parseInt(req.query.velas) || 60, 5), indicador ? 500 : 300);
     const opts = {
-        tfMin, tamFila,
-        ratio: Number(req.query.ratio) > 1 ? Number(req.query.ratio) : 3,
+        tfMin, tamFila, indicador, base, valueArea: Number(req.query.va),
+        ratio: Number(req.query.ratio) >= 1 ? Number(req.query.ratio) : 3,
         minOpuesto: Math.max(0, Number(req.query.minOpuesto) || 0),
         minFila: Math.max(0, Number(req.query.minFila) || 0),
         minApilado: Math.max(2, parseInt(req.query.apilado) || 3),
@@ -1142,7 +1150,11 @@ app.get('/api/footprint', autenticar, async (req, res) => {
             if (cur) footprint.fusionarVela(cur, v); else porMinuto.set(v.t, v);
         }
         const velas1m = [...porMinuto.values()].sort((a, b) => a.t - b.t);
+        if (indicador && acc) acc.detalle.aplicar(velas1m);
         const { velas, params } = footprint.calcularFootprint(velas1m, opts);
+        if (indicador) return res.json({
+            exchange: exVista.name, mercado, filaBase: base, params, tick, ahora: hasta, enIngesta: !!acc, velas,
+        });
         const recientes = velas.slice(-10);
         res.json({
             exchange: exVista.name, mercado, filaBase: base, params,
@@ -5050,6 +5062,7 @@ app.get('/admin', (req, res) => res.sendFile(path.join(__dirname, 'public', 'adm
 app.get('/estrategias', (req, res) => res.sendFile(path.join(__dirname, 'public', 'estrategias.html')));
 // /acciones reusa la misma terminal: el front detecta la ruta y entra en "modo acciones"
 // (solo gráfico + indicadores de precio, sin ballenas/OI/auto-trading de BTC).
+app.get('/vendor/lightweight-charts.js', (req, res) => res.sendFile(path.join(__dirname, 'node_modules/lightweight-charts/dist/lightweight-charts.standalone.production.js')));
 app.get('/footprint', (req, res) => res.sendFile(path.join(__dirname, 'public', 'footprint.html')));
 app.get('/acciones', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 app.get('/acciones/backtest', (req, res) => res.sendFile(path.join(__dirname, 'public', 'acciones-backtest.html')));
